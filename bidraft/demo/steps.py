@@ -398,7 +398,7 @@ async def step_quorum(env: DemoEnv) -> None:
 
 
 STEPS: list[tuple[str, str, Step]] = [
-    ("ready", "Three servers start, elect a leader and become ready", step_cluster_ready),
+    ("ready", "The servers start, elect a leader and become ready", step_cluster_ready),
     ("bid", "Create an auction, bid, outbid, refuse a low bid", step_create_and_bid),
     ("proxy", "Automatic bidding to a secret maximum", step_proxy_bidding),
     ("feed", "Live feed from every server", step_live_feed),
