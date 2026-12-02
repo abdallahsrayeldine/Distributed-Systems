@@ -193,3 +193,12 @@ mypy on Linux (ISSUE-407, 8 runs); a flaky test and the failover metric on Pytho
 409 and ISSUE-501's test, which depended on who the leader was); and the install failure (ISSUE-406)
 in c69cff4. ISSUE-406 was therefore real but not the only cause, and my first answer to the user
 ("found a likely cause") was incomplete. Lesson recorded in ISSUE-407: read the CI log first.
+
+## 2026-12-02: the demo became code, and was rehearsed on the real cluster
+`bidraft/demo/` holds the twelve demo steps (ready, bid, proxy, feed, race, snipe, close, kill,
+restart, partition, nsdown, edges) as assertions; `tools/demo.py` runs them against the three svm
+machines through the tunnels, killing and starting processes through the launchers and running the
+checker over the data copied with ssh after each failure step. The same steps pass in a scenario test
+on localhost. The first rehearsal stopped at the checker (ISSUE-410, `tar` exit status 1 on a live
+file); rehearsal A then passed all twelve steps (about 6 minutes, the long steps are the 75 s auctions).
+Added 4 and 5 voter deployments (`--voters`, deviation V12) and `docs/OWNERSHIP.md` (names still missing).

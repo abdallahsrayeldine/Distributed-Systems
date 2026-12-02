@@ -106,3 +106,10 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 | Time | countdowns use the server's clock offset; node deadlines are the leader's wall clock, so skew between the leader's machine and the laptop shifts a countdown (the node stays authoritative) |
 | Checker | `/api/checker` runs `load_run` and `check` over `--data-dir` in a worker thread, cached for 2 s |
 | Tests | unit (fake cluster), scenario (real 3-node cluster plus in-process launcher), browser (Playwright, marker `ui`, screenshots) |
+
+## Demo and voter counts
+| Spec | Value | Source |
+|---|---|---|
+| Demo auction length | 75 s (anti-sniping window 60 s, V07) | DEMO_SCRIPT |
+| Demo runner | `python tools/demo.py [--steps a,b] [--voters 3\|4\|5] [--autoscale]`; exit code 0 when all steps pass | D33 |
+| Voter counts | 3 (default), 4 or 5 via `tools/deploy.py --voters N`; extra voters n4, n5 on svm-11 and svm-11-2 at ports 47021, 47022 | V12 |

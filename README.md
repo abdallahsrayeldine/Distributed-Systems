@@ -6,7 +6,9 @@ Sellers create auctions with a deadline, bidders place bids (or a maximum for au
 bidding), watchers follow auctions live. All servers agree on the order of every bid; there
 is exactly one winner, charged exactly once, even if a server crashes mid-auction.
 
-> Status: scaffolding. The design plan is the specification; see `docs/`.
+> Status: all P0 components and the edge nodes, load generator, dashboard and demo runner are
+> built and tested; the cluster runs on the three svm machines. The design plan is the
+> specification; see `docs/` (start with `DEMO_SCRIPT.md`, `RESULTS.md`, `OWNERSHIP.md`).
 
 ## Architecture (target)
 
@@ -42,6 +44,16 @@ python -m venv .venv
 ```
 Where `make` exists (Linux, the svm machines): `make test`, `make ci`, `make hooks` do the same.
 `make` is not installed on the Windows laptop, so the commands above are the reference.
+
+## Run it on the svm machines (from the laptop; SSH key login, no passwords)
+```
+python tools/deploy.py --demo sync && python tools/deploy.py --demo up   # --voters 4|5 optional
+python tools/deploy.py tunnels                                           # keep open
+python tools/demo.py --autoscale                                         # all demo steps + checker
+python -m bidraft.dashboard --cluster deploy/generated/cluster.json      # http://127.0.0.1:8080/
+python tools/deploy.py check                                             # invariant checker on the data
+python tools/deploy.py down                                              # stop everything
+```
 
 ## Working rules
 - Every change comes with tests; every bug gets an entry in `docs/ISSUES.md` and a regression test.
