@@ -30,12 +30,12 @@ def build_message(args: argparse.Namespace) -> dict[str, Any]:
     if args.cmd == "kill":
         return {"type": "KILL", "node_id": args.node_id, "hard": args.hard}
     if args.cmd == "start-edge":
-        return {"type": "START_EDGE", "node_id": args.node_id, "port": args.port}
+        return {"type": "START_EDGE", "node_id": args.node_id, "port": args.edge_port}
     return {"type": args.cmd.upper(), "node_id": args.node_id}
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Entry point; prints the reply as JSON; exit code 0 when the launcher said ok."""
+def build_parser() -> argparse.ArgumentParser:
+    """The argument parser; the edge port is `edge_port`, not the launcher `--port` (ISSUE-403)."""
     p = argparse.ArgumentParser(description="BidRaft launcher control")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=47003)
@@ -48,8 +48,13 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--hard", action="store_true", help="SIGKILL at once (like a crash)")
     e = sub.add_parser("start-edge")
     e.add_argument("node_id")
-    e.add_argument("port", type=int)
-    args = p.parse_args(argv)
+    e.add_argument("edge_port", type=int)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point; prints the reply as JSON; exit code 0 when the launcher said ok."""
+    args = build_parser().parse_args(argv)
     if args.cmd == "stop-edge":
         args.cmd = "stop_edge"
     reply = asyncio.run(call(args.host, args.port, build_message(args)))

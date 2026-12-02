@@ -225,3 +225,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_402_pipelined_replication.py
 - Status: fixed
 - Lesson: measure before declaring a design done; the correctness tests were green while the sweep showed a performance defect.
+
+## ISSUE-403: `ctl start-edge` timed out against a healthy launcher
+- Date found / by: 2026-12-02, lead, running the fan-out measurement on the svm machines
+- Symptom: `ctl --port 47003 start-edge e1 47011` waited 15 s and failed with no reply and no pidfile, while `spawn`, `list` and `kill` worked against the same launcher. Starting an edge in-process (a direct `Launcher.start_edge` call, or a fresh `LauncherServer`) worked, so the server looked guilty for a long time; the launcher log showed nothing because the request never arrived.
+- Root cause: the `start-edge` sub-command's positional `port` (the edge's port) and the global `--port` (the launcher's port) shared the argparse destination `port`. The positional value replaced the global, so ctl connected to 47011, where nothing listens.
+- Fix (commit): the edge's port is stored as `edge_port`; the parser is built by `build_parser()` so tests can inspect it.
+- Regression test: tests/regression/test_issue_403_ctl_start_edge_port_clash.py
+- Status: fixed
+- Lesson: when a call "hangs" on one path only, first check that it reaches the right address before debugging the server; the deployment tests exercised `Launcher` and `LauncherServer` but never the ctl argument parsing.

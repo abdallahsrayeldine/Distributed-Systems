@@ -148,3 +148,10 @@ then S1 (messages, transport, logging) on its own branch.
 - Edge nodes and the autoscaler (P1): `RaftNode.peer_load`, `Autoscaler` policy with unit tests, leader wiring, `--id/--port/--data-dir` overrides so the launcher starts edges from one template. A multiprocess test starts three voters, a name server and a launcher, opens four watchers, sees the leader start edge `e1` through the launcher (it joins as a learner and serves STATUS), then stops it when the watchers leave. Deployment note: do not run nodes with `python -I` on the svm machines (the package is not pip-installed there; use the repository as working directory).
 - Load generator (`bidraft/loadgen`): `bids`, `sweep`, `watch` (voters only versus voters plus edge nodes) and `failover` (launcher KILL on the svm machines) with exact percentiles; scenario tests run all of them against a real localhost cluster.
 - Deployment tooling: `bidraft/deploy/plan.py` (pure: ports, per-machine configs, cluster.json with tunnel ports, tunnel commands) with unit tests; `tools/deploy.py` (ssh/scp with BatchMode only; `sync`, `up`, `status`, `tunnels`, `down`, `clean`, `--dry-run`); `bidraft.launcher.ctl` (control CLI); KILL gets `hard` (SIGKILL, like a crash). Edge `eN` is placed on machine (N-1) mod 3, so clients can compute where an edge runs. Layout on each machine: `~/bidraft/{code,conf,data,run}`.
+
+## 2026-12-02: ISSUE-403, the launcher START_EDGE "hang"
+Hours went into suspecting the launcher server (faulthandler dumps, handler logging, fresh-process
+comparisons) because `start-edge` timed out on the svm machines while every in-process path
+worked. The cause was in the client: the sub-command's positional `port` overwrote the global
+`--port`, so ctl dialled the edge's port. Fix and regression test in the same commit; the lesson is
+in ISSUES.md. Also added `bidraft/deploy/README.md` (the hygiene guard had flagged the package).
