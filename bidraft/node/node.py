@@ -87,7 +87,6 @@ class Node:
         self.scale_log: list[dict[str, Any]] = []   # recent autoscaler actions (STATUS)
         self._edge_launcher: dict[str, int] = {}
         self._starting: set[str] = set()
-        self._launcher_rr = 0
 
     # ------------------------------------------------------------------ helpers
 
@@ -404,8 +403,7 @@ class Node:
             if kind == "start":
                 existing = list(self.raft.learners) + sorted(self._starting)
                 edge_id = self.autoscaler.next_edge_id(existing)
-                idx = self._launcher_rr % len(launchers)
-                self._launcher_rr += 1
+                idx = (edge_number(edge_id) - 1) % len(launchers)   # eN lives on machine N-1
                 self._edge_launcher[edge_id] = idx
                 port = self.autoscale_cfg.edge_port_base + edge_number(edge_id)
                 self._starting.add(edge_id)

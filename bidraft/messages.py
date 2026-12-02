@@ -168,9 +168,10 @@ SPECS: list[MessageSpec] = [
         _ex("SPAWN", "dashboard", "dash-5", node_id="n1"), added="V04"),
     MessageSpec(
         "KILL", LAUNCHER, "dashboard", "launcher",
-        "Kill a node process (found by pidfile, never by name; ISSUE-006).",
+        "Kill a node process (found by pidfile, never by name; ISSUE-006). With `hard` true it "
+        "is killed at once (SIGKILL, like a crash); otherwise it gets SIGTERM and a short grace.",
         ("node_id",),
-        _ex("KILL", "dashboard", "dash-6", node_id="n1"), added="V04"),
+        _ex("KILL", "dashboard", "dash-6", node_id="n1", hard=True), added="V04"),
     MessageSpec(
         "RESTART", LAUNCHER, "dashboard", "launcher", "Kill and start a node process again.",
         ("node_id",),

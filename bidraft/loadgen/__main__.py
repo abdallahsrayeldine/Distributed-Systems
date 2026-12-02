@@ -57,7 +57,7 @@ def launcher_kill(cluster: Cluster, name: str) -> Any:
         seq[0] += 1
         reply = await client.request("launcher", {"type": "KILL", "from": "loadgen",
                                                   "req_id": "lg-kill-%d" % seq[0],
-                                                  "node_id": node_id}, 10.0)
+                                                  "node_id": node_id, "hard": True}, 10.0)
         if not reply.get("ok"):
             raise RuntimeError("KILL %s failed: %r" % (node_id, reply))
 

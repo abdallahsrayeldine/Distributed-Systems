@@ -22,3 +22,4 @@ id_rsa*
 
 # Claude Code per-machine settings
 .claude/settings.local.json
+deploy/generated/
