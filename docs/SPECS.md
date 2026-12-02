@@ -78,3 +78,12 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 - Leader duties run every 50 ms; a CLOSE/SETTLE proposal is not repeated for 2 s.
 - QUERY `what`: `auctions`, `auction`, `balance`, `balances`, `digest` (all answered from the node's applied state, with `applied`).
 
+## Measurements (`bidraft/loadgen`)
+| Spec | Value |
+|---|---|
+| Bid load | closed loop: each worker sends one bid and waits for the answer; amounts only rise; auctions last one hour so no deadline or anti-sniping interferes |
+| Latency | client-side, from send to final RESULT, includes redirects and retries; nearest-rank p50/p95/max (ISSUE-308) |
+| Throughput | committed bids per second (accepted + rejected, both go through Raft) and accepted bids per second |
+| Fan-out | sender and watchers share one process, so event latency (send to BID event received) needs no clock sync |
+| Failover | outage = kill to first acknowledged probe write started after the kill; also the new leader's own `failover_ms` from METRICS |
+
