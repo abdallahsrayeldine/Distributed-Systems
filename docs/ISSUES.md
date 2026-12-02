@@ -46,6 +46,15 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Status: fixed
 - Lesson: observe the first CI run; add jobs together with the tests they run, or make them tolerant on purpose.
 
+## ISSUE-005: UTF-8 BOM written by PowerShell broke pyproject.toml
+- Date found / by: 2026-12-02, assistant while raising the Python floor with scripted edits
+- Symptom: `pytest` aborted with `pyproject.toml: Invalid statement (at line 1, column 1)`; CI YAML, `CLAUDE.md` and `SPECS.md` had the same hidden byte.
+- Root cause: Windows PowerShell 5.1 `Set-Content -Encoding utf8` prepends a byte-order mark.
+- Fix (commit): BOM stripped from the four affected files; guard test fails on any BOM in a text file. Scripted edits now use the Edit/Write tools or `[System.IO.File]::WriteAllText` with `UTF8Encoding($false)`.
+- Regression test: tests/regression/test_issue_005_no_utf8_bom.py::test_no_text_file_starts_with_a_bom
+- Status: fixed
+- Lesson: after any scripted rewrite, run the tests; avoid `Set-Content -Encoding utf8` on Windows PowerShell 5.1.
+
 ## ISSUE-004: pre-push hook could not run on the laptop
 - Date found / by: 2026-12-02, advisor review
 - Symptom: the hook called `make fast`, but Git for Windows has no `make`, and the system `python` has no pytest (it is in `.venv`).

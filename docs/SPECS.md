@@ -7,10 +7,10 @@ Values marked *tunable* live in config, never in code.
 ## Runtime
 | Spec | Value | Source |
 |---|---|---|
-| Language | Python 3, asyncio, standard library only for nodes | Plan 5.5, Dec. D03 |
-| Minimum Python | 3.8 until the svm version is checked (CI also runs 3.12) | Dec. D03 |
+| Language | Python 3, asyncio, standard library only for nodes (no TaskGroup/asyncio.timeout) | Plan 5.5, Dec. D20 |
+| Minimum Python | 3.10 (provisional; svm-11 has 3.10.12; CI runs 3.10 and 3.12) | Dec. D20 |
 | Transport | JSON over TCP, newline-delimited; TCP keeps per-pair order | Plan 5.5 |
-| Machines | svm-11, svm-11-2, svm-11-3 (.cs.helsinki.fi), no root, high ports only | Plan 3 |
+| Machines | Plan: svm-11, svm-11-2, svm-11-3 (.cs.helsinki.fi), no root, high ports only. Reality: reached via jump host melkki; third voter probably on melkki (D21, open) | Plan 3, Dec. D21 |
 | Containers / port 53 / tc / iptables | Not available | Plan 3 |
 
 ## Raft

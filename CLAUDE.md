@@ -15,7 +15,7 @@ spec or hurdle is lost. Then check `git status` and `git log --oneline -10`.
 - No code without tests in the same commit. Every bug gets an `ISSUES.md` entry and a
   `tests/regression/test_issue_NNN_*.py` test, written red before the fix.
 - Update the docs (JOURNAL, SPECS, DECISIONS, DEVIATIONS) in the same commit as the change.
-- Nodes use only the Python standard library and stay Python 3.8-compatible until the svm version is confirmed.
+- Nodes use only the Python standard library and stay Python 3.10-compatible (svm-11 runs 3.10.12; D20, provisional until the other machines are checked).
 - Never write passwords, tokens or university credentials into any file, log or commit. Credentials
   stay with the user; svm access is by SSH key set up by the user.
 - Ask before running anything on the course machines or touching anything outside the repo.

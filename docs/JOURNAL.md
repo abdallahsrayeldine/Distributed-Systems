@@ -89,5 +89,22 @@ and to use key-based login instead (D02). No credential is in the repo (a hygien
 
 **Standing instruction.** After any context compaction, read all of `docs/` first. Made durable in `CLAUDE.md`.
 
+**svm check results (same day).** svm-11: Ubuntu 22.04, Python 3.10.12, `asyncio.run` available, IP 128.214.11.91;
+its pip is old (`--dry-run` unsupported), irrelevant because nodes use only the standard library. DNS shows
+`svm-11`, `svm-11-2`, `svm-11-3` and `svm-12` all resolve (128.214.11.91 / 9.25 / 9.26 / 11.92), but the user says only two
+svm machines work for them ("11 and 12", no 13) and proposes `melkki` as the third node. Recorded as D21/V10 (proposed):
+melkki is a shared jump host that asks users not to run CPU/memory-intensive jobs, has a network home (so Raft data must
+live on local disk), and runs Ubuntu 24.04. Python floor raised to 3.10 provisionally (D20, supersedes D03); CI matrix
+now 3.10 and 3.12; regression test for ISSUE-002 now follows the declared floor.
+
+**SSH setup.** With the user's consent I wrote `~/.ssh/config` (hosts `melkki`, `svm-11`, `svm-11-2`, `svm-11-3`, `svm-12`,
+key-only, `ProxyJump melkki`). Windows OpenSSH rejected it ("Bad permissions") until I restricted the file's ACL to the
+current user. The user generated the key `id_ed25519_helsinki`; a key-only test login to melkki fails because the public
+key is not yet installed (expected). I did not and will not enter a password: the user installs the key themselves.
+
+**Hurdle (ISSUE-005).** A scripted edit with PowerShell `Set-Content -Encoding utf8` wrote a BOM into `pyproject.toml`,
+`ci.yml`, `CLAUDE.md` and `SPECS.md`; pytest could not even start. Reproduced with a new guard test, stripped the BOMs,
+all 15 tests green.
+
 **Next.** Wait for the user's CI report for `main` and `docs/record-approvals`, then the svm output (S0b);
 then S1 (messages, transport, logging) on its own branch.

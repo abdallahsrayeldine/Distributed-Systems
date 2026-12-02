@@ -2,7 +2,7 @@
 name = "bidraft"
 version = "0.0.1"
 description = "BidRaft: a replicated online auction service on Raft (Group 25, Distributed Systems, University of Helsinki)"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 # Nodes use only the standard library on purpose (see docs/SPECS.md).
 dependencies = []
 
@@ -23,14 +23,14 @@ markers = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py38"
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]
 
 [tool.mypy]
-# No python_version here: current mypy refuses 3.8 as a target. 3.8 compatibility of the
-# syntax is enforced by ruff (target-version py38) and by the 3.8 job in CI. (ISSUE-002)
+# No python_version here: current mypy refuses old targets (it refused 3.8). 3.10 compatibility
+# of the syntax is enforced by ruff (target-version py310) and by the 3.10 job in CI. (ISSUE-002)
 warn_unused_ignores = true
 check_untyped_defs = true
 files = ["bidraft"]
