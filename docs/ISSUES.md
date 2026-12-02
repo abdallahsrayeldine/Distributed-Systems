@@ -306,3 +306,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_410_checker_copy_tolerates_files_changing.py
 - Status: fixed
 - Lesson: a rehearsal on the real machines finds what the localhost scenario cannot (live files, real ssh); the steps stay the same code, only the hooks differ.
+
+## ISSUE-411: the demo's payment check was disturbed by auctions left over from an earlier run
+- Date found / by: 2026-12-02, lead, second rehearsal on the svm machines (`close` failed: "bob was not charged once"; the cluster was correct)
+- Symptom: a run started a minute after the previous one failed its `close` step; the other steps passed.
+- Root cause: the step compares the buyer's and seller's balances before and after, assuming nobody else pays or is paid meanwhile. The previous run's last auction (same users) closed during the check.
+- Fix (commit): the buyer and the seller of the checked auction are fresh users per run. The `edges` step also cancels its drain tasks (it printed "Task was destroyed but it is pending").
+- Regression test: tests/regression/test_issue_411_demo_close_step_disturbed_by_earlier_run.py
+- Status: fixed
+- Lesson: exact-balance checks need users nobody else touches; back-to-back rehearsals are part of the test (the plan requires the demo to run twice).

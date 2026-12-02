@@ -138,17 +138,23 @@ async def step_cluster_ready(env: DemoEnv) -> None:
 
 async def step_create_and_bid(env: DemoEnv) -> None:
     """Create an auction, bid, outbid, and see a too-low bid refused."""
-    aid = await create(env, "lena", "demo lamp", env.auction_s)
+    # a buyer that exists only in this run: auctions left over from an earlier run on the same
+    # cluster may still settle while this one runs and must not disturb the payment check
+    tag = int(time.time() * 1000) % 1_000_000_000
+    buyer, seller = "bob%d" % tag, "lena%d" % tag
+    assert (await env.client(buyer).write("DEPOSIT", user=buyer, amount=100))["ok"]
+    env.ctx["buyer"], env.ctx["seller"] = buyer, seller
+    aid = await create(env, seller, "demo lamp", env.auction_s)
     env.ctx["lamp"] = aid
-    env.ctx["lamp_balances"] = {u: await balance(env, u) for u in ("lena", "bob")}
+    env.ctx["lamp_balances"] = {u: await balance(env, u) for u in (seller, buyer)}
     r1 = await bid(env, "alice", aid, amount=12)
     assert r1["ok"] and r1["data"]["leader"] == "alice", r1
-    r2 = await bid(env, "bob", aid, amount=15)
-    assert r2["ok"] and r2["data"]["leader"] == "bob" and r2["data"]["price"] == 15, r2
+    r2 = await bid(env, buyer, aid, amount=15)
+    assert r2["ok"] and r2["data"]["leader"] == buyer and r2["data"]["price"] == 15, r2
     low = await bid(env, "alice", aid, amount=14)
     assert not low["ok"] and low["code"] == "BID_TOO_LOW", low
     env.ctx["lamp_price"] = 15
-    env.say("    %s: alice 12, bob 15 leads, alice 14 refused (%s)" % (aid, low["code"]))
+    env.say("    %s: alice 12, %s 15 leads, alice 14 refused (%s)" % (aid, buyer, low["code"]))
 
 
 async def step_proxy_bidding(env: DemoEnv) -> None:
@@ -230,11 +236,13 @@ async def step_close_and_pay(env: DemoEnv) -> None:
     view = await wait_settled(env, aid)
     assert view["status"] == "settled", view
     price = int(view["outcome"]["price"])
-    assert view["outcome"]["winner"] == "bob" and price == env.ctx["lamp_price"], view
+    buyer = env.ctx["buyer"]
+    assert view["outcome"]["winner"] == buyer and price == env.ctx["lamp_price"], view
     await wait_converged(env)
-    assert await balance(env, "bob") == before["bob"] - price, "bob was not charged once"
-    assert await balance(env, "lena") == before["lena"] + price, "the seller was not paid once"
-    env.say("    bob wins at %d, pays once; the seller receives %d" % (price, price))
+    assert await balance(env, buyer) == before[buyer] - price, "the buyer was not charged once"
+    seller = env.ctx["seller"]
+    assert await balance(env, seller) == before[seller] + price, "the seller was not paid once"
+    env.say("    %s wins at %d, pays once; the seller receives %d" % (buyer, price, price))
 
 
 async def step_leader_killed(env: DemoEnv) -> None:
@@ -324,6 +332,7 @@ async def step_edge_scaling(env: DemoEnv) -> None:
     addr = env.cluster.resolve(node)
     assert addr is not None
     writers: list[asyncio.StreamWriter] = []
+    drains: list[asyncio.Task[None]] = []
     try:
         for i in range(10):
             reader, writer = await asyncio.open_connection(*addr)
@@ -335,7 +344,7 @@ async def step_edge_scaling(env: DemoEnv) -> None:
             async def drain(r: asyncio.StreamReader = reader) -> None:
                 while await r.readline():
                     pass
-            asyncio.ensure_future(drain())
+            drains.append(asyncio.ensure_future(drain()))
 
         async def edge_started() -> str | None:
             leader = await ready_leader(env)
@@ -349,6 +358,9 @@ async def step_edge_scaling(env: DemoEnv) -> None:
     finally:
         for w in writers:
             w.close()
+        for task in drains:
+            task.cancel()
+        await asyncio.gather(*drains, return_exceptions=True)
 
 
 STEPS: list[tuple[str, str, Step]] = [
