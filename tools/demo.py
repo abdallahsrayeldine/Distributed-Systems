@@ -42,11 +42,12 @@ async def checker_over_ssh(plan: DeployPlan) -> str:
 
 async def main_async(args: argparse.Namespace) -> int:
     """Build the environment and run the steps."""
-    plan = DeployPlan()
+    plan = DeployPlan(voters=args.voters)
     cluster = Cluster.load(Path(args.cluster))
     ops = LauncherOps(cluster)
     kill, spawn, stop_ns, start_ns = ops.hooks()
-    env = DemoEnv(cluster=cluster, voters=["n1", "n2", "n3"], kill=kill, spawn=spawn,
+    voters = [mb.node_id for mb in plan.members]
+    env = DemoEnv(cluster=cluster, voters=voters, kill=kill, spawn=spawn,
                   check=lambda: checker_over_ssh(plan), stop_ns=stop_ns, start_ns=start_ns,
                   auction_s=args.auction_s, autoscale=args.autoscale)
     names = args.steps.split(",") if args.steps else None
@@ -67,6 +68,8 @@ def main() -> None:
     p.add_argument("--cluster", default=str(ROOT / "deploy" / "generated" / "cluster.json"))
     p.add_argument("--steps", help="comma-separated step names (default: all)")
     p.add_argument("--auction-s", type=float, default=75.0, help="length of demo auctions")
+    p.add_argument("--voters", type=int, default=3, choices=[3, 4, 5],
+                   help="how many voters the cluster was deployed with")
     p.add_argument("--keep-going", action="store_true", help="continue after a failed step")
     p.add_argument("--autoscale", action="store_true",
                    help="the cluster runs the demo autoscaler thresholds: include `edges`")

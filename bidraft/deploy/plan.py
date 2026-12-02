@@ -24,6 +24,8 @@ LAUNCHER_PORT = 47003
 EDGE_PORT_BASE = 47010
 TUNNEL_BASE = 47100
 MAX_EDGES = 6
+EXTRA_VOTER_PORT_BASE = 47020   # n4 -> 47021, n5 -> 47022 (4 and 5 voter runs)
+MAX_VOTERS = 5
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,15 @@ class Machine:
     host: str
     index: int
     node_id: str
+
+
+@dataclass(frozen=True)
+class Member:
+    """One voter process: its id, the machine it runs on and its port there."""
+
+    node_id: str
+    machine: Machine
+    port: int
 
 
 DEFAULT_MACHINES = (
@@ -49,9 +60,20 @@ class DeployPlan:
     """Everything derived from the machine list."""
 
     def __init__(self, machines: tuple[Machine, ...] = DEFAULT_MACHINES, python: str = "python3",
-                 autoscale: dict[str, Any] | None = None) -> None:
-        """`autoscale` overrides thresholds (the demo lowers `sustain_s` and `high`)."""
+                 autoscale: dict[str, Any] | None = None, voters: int = 3) -> None:
+        """`autoscale` overrides thresholds (the demo lowers `sustain_s` and `high`).
+
+        `voters` is 3 (one per machine) up to 5: voters n4 and n5 run as additional processes
+        on the first machines, on their own ports (the voter set is config-driven, D28).
+        """
+        if not len(machines) <= voters <= MAX_VOTERS:
+            raise ValueError("voters must be between %d and %d" % (len(machines), MAX_VOTERS))
         self.machines = machines
+        self.voters = voters
+        self.members: list[Member] = [Member(m.node_id, m, NODE_PORT) for m in machines]
+        for k in range(len(machines) + 1, voters + 1):
+            self.members.append(Member("n%d" % k, machines[(k - 1 - len(machines)) % len(machines)],
+                                       EXTRA_VOTER_PORT_BASE + k - len(machines)))
         self.python = python
         self.autoscale = autoscale or {}
         self.ns_machine = machines[0]
@@ -72,18 +94,23 @@ class DeployPlan:
 
     # ------------------------------------------------------------------ configs
 
+    def members_on(self, machine: Machine) -> list[Member]:
+        """The voter processes that run on `machine`."""
+        return [mb for mb in self.members if mb.machine == machine]
+
     def _base(self, node_id: str, role: str, machine: Machine, port: int) -> dict[str, Any]:
         """Config keys common to voters and edge nodes."""
         return {
             "id": node_id, "role": role, "host": machine.host, "bind_host": "0.0.0.0",
             "port": port, "data_dir": "data/%s" % node_id,
             "name_server": {"host": self.ns_machine.host, "port": NS_PORT},
-            "expected_voters": len(self.machines), "raft": dict(RAFT), "heartbeat_s": 2.0,
+            "expected_voters": self.voters, "raft": dict(RAFT), "heartbeat_s": 2.0,
         }
 
-    def node_config(self, machine: Machine) -> dict[str, Any]:
-        """Voter config of the node that lives on `machine` (includes the autoscaler)."""
-        cfg = self._base(machine.node_id, "voter", machine, NODE_PORT)
+    def node_config(self, who: Machine | Member) -> dict[str, Any]:
+        """Voter config of a member (or the first voter of a machine); includes the autoscaler."""
+        member = who if isinstance(who, Member) else self.members_on(who)[0]
+        cfg = self._base(member.node_id, "voter", member.machine, member.port)
         autoscale: dict[str, Any] = {
             "enabled": True, "high": 50, "low": 5, "sustain_s": 20, "cooldown_s": 20,
             "max_edges": MAX_EDGES,
@@ -102,8 +129,9 @@ class DeployPlan:
         """Launcher config: its voter, the name server (on svm-11) and the edge template."""
         env = {"PYTHONPATH": "code"}
         nodes: dict[str, Any] = {
-            machine.node_id: {"argv": [self.python, "-m", "bidraft.node", "--config",
-                                       "conf/%s.json" % machine.node_id], "env": env}}
+            mb.node_id: {"argv": [self.python, "-m", "bidraft.node", "--config",
+                                  "conf/%s.json" % mb.node_id], "env": env}
+            for mb in self.members_on(machine)}
         if machine == self.ns_machine:
             nodes["ns"] = {"argv": [self.python, "-m", "bidraft.naming", "--host", "0.0.0.0",
                                     "--port", str(NS_PORT), "--heartbeat-interval", "2"],
@@ -115,8 +143,9 @@ class DeployPlan:
 
     def files_for(self, machine: Machine) -> dict[str, dict[str, Any]]:
         """`{relative path under conf/: json content}` for one machine."""
+        files = {"%s.json" % mb.node_id: self.node_config(mb) for mb in self.members_on(machine)}
         return {
-            "%s.json" % machine.node_id: self.node_config(machine),
+            **files,
             "edge-template.json": self.edge_template(machine),
             "launcher.json": self.launcher_config(machine),
             "cluster-remote.json": self.cluster_json(tunnels=False),
@@ -136,8 +165,8 @@ class DeployPlan:
                 out["local"] = "127.0.0.1:%d" % self.local_port(m, port)
             return out
 
-        nodes: dict[str, Any] = {m.node_id: entry(m, NODE_PORT, machine=m.alias)
-                                 for m in self.machines}
+        nodes: dict[str, Any] = {mb.node_id: entry(mb.machine, mb.port, machine=mb.machine.alias)
+                                 for mb in self.members}
         for n in range(1, MAX_EDGES + 1):
             m = self.edge_machine(n)
             nodes["e%d" % n] = entry(m, self.edge_port(n), edge=True, machine=m.alias)
@@ -149,7 +178,7 @@ class DeployPlan:
 
     def tunnel_forwards(self, machine: Machine) -> list[tuple[int, int]]:
         """`(local_port, remote_port)` pairs to forward to `machine` (127.0.0.1 on its side)."""
-        remote = [NODE_PORT, LAUNCHER_PORT]
+        remote = [mb.port for mb in self.members_on(machine)] + [LAUNCHER_PORT]
         if machine == self.ns_machine:
             remote.append(NS_PORT)
         remote += [self.edge_port(n) for n in range(1, MAX_EDGES + 1)

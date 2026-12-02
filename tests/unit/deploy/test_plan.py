@@ -99,3 +99,36 @@ def test_tunnel_command_uses_the_alias_and_never_a_password() -> None:
 def test_default_machines_match_the_documented_hosts() -> None:
     assert [(m.alias, m.host) for m in DEFAULT_MACHINES] == [
         ("svm-11", "128.214.11.91"), ("svm-11-2", "128.214.9.25"), ("svm-11-3", "128.214.9.26")]
+
+
+def test_five_voters_place_two_extra_voters_on_the_first_machines() -> None:
+    plan = DeployPlan(voters=5)
+    assert [m.node_id for m in plan.members] == ["n1", "n2", "n3", "n4", "n5"]
+    n4, n5 = plan.members[3], plan.members[4]
+    assert (n4.machine, n5.machine) == (plan.machines[0], plan.machines[1])
+    assert (n4.port, n5.port) == (47021, 47022)
+    for member in plan.members:
+        cfg = NodeConfig.from_dict(plan.node_config(member))
+        assert cfg.id == member.node_id and cfg.port == member.port
+        assert cfg.expected_voters == 5 and cfg.role == "voter"
+
+
+def test_extra_voters_get_a_config_file_a_launcher_entry_a_cluster_entry_and_a_tunnel() -> None:
+    plan = DeployPlan(voters=4)
+    first = plan.machines[0]
+    assert "n4.json" in plan.files_for(first) and "n4.json" not in plan.files_for(plan.machines[1])
+    assert set(plan.launcher_config(first)["nodes"]) == {"n1", "n4", "ns"}
+    cluster = plan.cluster_json()
+    assert cluster["nodes"]["n4"]["port"] == 47021 and cluster["nodes"]["n4"]["machine"] == "svm-11"
+    assert cluster["nodes"]["n4"]["local"] == "127.0.0.1:47121"
+    assert (47121, 47021) in plan.tunnel_forwards(first)
+
+
+def test_three_voters_remain_the_default_and_other_counts_are_refused() -> None:
+    assert [m.node_id for m in DeployPlan().members] == ["n1", "n2", "n3"]
+    default = DeployPlan()
+    assert NodeConfig.from_dict(default.node_config(default.members[0])).expected_voters == 3
+    with pytest.raises(ValueError):
+        DeployPlan(voters=2)
+    with pytest.raises(ValueError):
+        DeployPlan(voters=8)

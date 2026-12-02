@@ -29,6 +29,7 @@ from bidraft.deploy.plan import LAUNCHER_PORT  # noqa: E402
 RAW = ROOT / "results" / "raw"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 CLUSTER = "conf/cluster-remote.json"
+VOTERS = [3]            # voter count of the deployed cluster; stored in every saved row
 
 
 def remote(alias: str, script: str, timeout: float = 900) -> str:
@@ -53,7 +54,8 @@ def save(name: str, result: Any) -> None:
     rows = result if isinstance(result, list) else [result]
     with open(RAW / ("%s.jsonl" % name), "a", encoding="utf-8") as fh:
         for row in rows:
-            fh.write(json.dumps({"measured_at": time.strftime("%Y-%m-%dT%H:%M:%S"), **row}) + "\n")
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+            fh.write(json.dumps({"measured_at": stamp, "voters": VOTERS[0], **row}) + "\n")
 
 
 def ctl(plan: DeployPlan, machine_alias: str, *args: str) -> str:
@@ -101,8 +103,8 @@ def cmd_failover(plan: DeployPlan, args: argparse.Namespace) -> None:
         print("run %d: killed %s, new leader %s, outage %s ms (server %s ms)"
               % (i + 1, r["killed"], r["new_leader"], r["outage_ms"], r["server_failover_ms"]))
         rows.append(r)
-        victim = next(m for m in plan.machines if m.node_id == r["killed"])
-        ctl(plan, victim.alias, "spawn", victim.node_id)
+        victim = next(mb for mb in plan.members if mb.node_id == r["killed"])
+        ctl(plan, victim.machine.alias, "spawn", victim.node_id)
         time.sleep(8)                            # let it rejoin before the next kill
     save("failover", rows)
     outages = sorted(r["outage_ms"] for r in rows if r["outage_ms"] is not None)
@@ -138,6 +140,8 @@ def cmd_report(_plan: DeployPlan, _args: argparse.Namespace) -> None:
 def main() -> None:
     """Parse arguments and run."""
     p = argparse.ArgumentParser(description="BidRaft measurements on the svm machines")
+    p.add_argument("--voters", type=int, default=3, choices=[3, 4, 5],
+                   help="voter count the cluster was deployed with (recorded in the rows)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sweep")
     s.add_argument("--levels", default="1,2,4,8,16,32")
@@ -150,7 +154,8 @@ def main() -> None:
     o.add_argument("--runs", type=int, default=5)
     sub.add_parser("report")
     args = p.parse_args()
-    plan = DeployPlan()
+    VOTERS[0] = args.voters
+    plan = DeployPlan(voters=args.voters)
     {"sweep": cmd_sweep, "fanout": cmd_fanout, "failover": cmd_failover,
      "report": cmd_report}[args.cmd](plan, args)
 

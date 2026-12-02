@@ -119,8 +119,8 @@ def cmd_up(plan: DeployPlan, r: Runner) -> None:
     for m in plan.machines:
         r.remote(m, START_LAUNCHER.format(py=plan.python, port=LAUNCHER_PORT))
     r.remote(plan.ns_machine, ctl(plan, "spawn", "ns"))
-    for m in plan.machines:
-        r.remote(m, ctl(plan, "spawn", m.node_id))
+    for mb in plan.members:
+        r.remote(mb.machine, ctl(plan, "spawn", mb.node_id))
 
 
 def cmd_status(plan: DeployPlan, r: Runner) -> None:
@@ -152,12 +152,13 @@ def cmd_clean(plan: DeployPlan, r: Runner) -> None:
 
 def collect_data(plan: DeployPlan, dest: str) -> None:
     """Copy the data directory of every voter from its machine into `dest` (one folder each)."""
-    for m in plan.machines:
-        proc = subprocess.run([*SSH, m.alias, "tar -C ~/bidraft/data -cf - %s" % m.node_id],
+    for mb in plan.members:
+        proc = subprocess.run([*SSH, mb.machine.alias,
+                               "tar -C ~/bidraft/data -cf - %s" % mb.node_id],
                               capture_output=True, check=False)
         if proc.returncode != 0:
             raise SystemExit("could not read the data of %s: %s"
-                             % (m.node_id, proc.stderr.decode(errors="replace")[:200]))
+                             % (mb.node_id, proc.stderr.decode(errors="replace")[:200]))
         with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
             tar.extractall(dest, filter="data")
 
@@ -191,13 +192,15 @@ def main() -> None:
                                    "clean"])
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--demo", action="store_true", help="demo autoscale thresholds")
+    p.add_argument("--voters", type=int, default=3, choices=[3, 4, 5],
+                   help="number of voters (4 and 5 add voters n4, n5 on the first machines)")
     p.add_argument("--no-autoscale", action="store_true",
                    help="disable the autoscaler (clean measurements)")
     args = p.parse_args()
     autoscale = DEMO_AUTOSCALE if args.demo else None
     if args.no_autoscale:
         autoscale = {"enabled": False}
-    plan = DeployPlan(autoscale=autoscale)
+    plan = DeployPlan(autoscale=autoscale, voters=args.voters)
     runner = Runner(args.dry_run)
     if args.cmd == "files":
         cmd_files(plan)
