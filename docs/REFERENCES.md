@@ -11,6 +11,9 @@ Entries marked (plan) come from the plan's reference list; others are added when
 6. HashiCorp. Consul documentation: architecture, bootstrapping (`bootstrap_expect`) and DNS interface. (plan [6])
 7. eBay. Help pages on automatic bidding and extended bidding. (plan [7])
 
+Design guidance used for the dashboard (read 2026-12-02, D18):
+- Anthropic public skills repository, `skills/frontend-design/SKILL.md` (Apache-2.0, licence file in the same folder). Principles taken: ground the design in the subject (a live cluster operator console), make deliberate type and palette choices instead of template defaults, spend boldness in one memorable element, use motion only where it explains something (leader change, commit, deadline extension), keep keyboard focus and reduced-motion support, write plain active-voice interface copy. Only the principles are used; the skill text is not copied into the repo.
+
 To read and cite when used (add a line with date read and what we took from it):
 - raft.github.io (visualisation and paper)
 - "Students' Guide to Raft" (common implementation pitfalls)

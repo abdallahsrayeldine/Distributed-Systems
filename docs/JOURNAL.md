@@ -120,6 +120,14 @@ credential manager. Substitute gate: the repo was shipped to svm-11 as a git bun
 Python 3.10.12 (15 passed; pip and git work there). Port test on 47001 (throwaway listeners, 45 s, cleaned up
 afterwards): all svm-to-svm paths work, the laptop cannot reach the svm IPs directly, so tunnels are required.
 
+**Core build launched (branch `feat/core-components`).** `docs/CONTRACTS.md` (decisions D25-D27) fixes the entries,
+state-machine rules, Raft core API (pre-vote, check-quorum, learners), transport, fault layer and observability
+interfaces. A multi-agent workflow builds three components in parallel against it (state machine; Raft core + deterministic
+simulator; transport/faults/obs/metrics), then two independent adversarial reviewers per component try to break it,
+then a fixer reproduces each real finding with a failing regression test before fixing it. In the meantime the lead wrote
+`bidraft/messages.py` (all 26 wire messages, generated `docs/PROTOCOL.md`, V11 QUERY) and fetched the frontend-design
+skill's principles (REFERENCES.md) for the dashboard.
+
 **Hurdle (ISSUE-005).** A scripted edit with PowerShell `Set-Content -Encoding utf8` wrote a BOM into `pyproject.toml`,
 `ci.yml`, `CLAUDE.md` and `SPECS.md`; pytest could not even start. Reproduced with a new guard test, stripped the BOMs,
 all 15 tests green.
