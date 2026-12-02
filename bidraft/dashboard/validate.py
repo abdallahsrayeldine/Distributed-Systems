@@ -43,7 +43,7 @@ def integer(body: dict[str, Any], key: str, low: int, high: int, *,
 def text(body: dict[str, Any], key: str, pattern: re.Pattern[str]) -> str:
     """`body[key]` as a string matching `pattern`."""
     value = body.get(key)
-    if not isinstance(value, str) or not pattern.match(value):
+    if not isinstance(value, str) or not pattern.fullmatch(value):
         raise ValueError("%s is missing or has invalid characters" % key)
     return value
 
@@ -51,7 +51,7 @@ def text(body: dict[str, Any], key: str, pattern: re.Pattern[str]) -> str:
 def user_name(body: dict[str, Any]) -> str:
     """The acting user: 1-32 letters, digits, `_`, `.` or `-` (there are no passwords)."""
     value = body.get("user")
-    if not isinstance(value, str) or not USER_RE.match(value):
+    if not isinstance(value, str) or not USER_RE.fullmatch(value):
         raise ValueError("user must be 1-32 letters, digits, '_', '.' or '-'")
     return value
 

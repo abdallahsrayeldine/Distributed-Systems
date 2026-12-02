@@ -189,8 +189,7 @@ class Api:
                     return
                 yield frame("auction", item, "%d.%d" % (item["index"], item["seq"]))
         finally:
-            hub.unsubscribe(queue)
-            self._streams -= 1
+            hub.unsubscribe(queue)           # idempotent; the slot is given back by on_close only
 
 
 def build_server(backend: Backend, host: str = "127.0.0.1", port: int = 8080, *,

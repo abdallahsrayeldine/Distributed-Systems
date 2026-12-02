@@ -360,3 +360,21 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_416_deploy_quotes_remote_arguments.py
 - Status: fixed
 - Lesson: anything that crosses into a remote shell is quoted at the single place the command is built.
+
+## ISSUE-417: a closed live-feed connection gave its slot back twice
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: after one client disconnected the stream counter was -1, so one client more than the cap (32) was accepted, and every later disconnect widened the gap.
+- Root cause: `release()` (the `on_close` hook of the response) and the `finally` of `_event_stream` both decremented `_streams`.
+- Fix (commit): only `release()` gives the slot back; the generator's `finally` just unsubscribes (idempotent).
+- Regression test: tests/regression/test_issue_417_sse_stream_counter_released_twice.py
+- Status: fixed
+- Lesson: one owner per resource; when two cleanup paths exist, one must be the owner and the other must not touch the counter.
+
+## ISSUE-418: the dashboard's name patterns accepted a trailing newline
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: a user name `alice\n` passed validation and was forwarded to the cluster.
+- Root cause: patterns written `^...$` and used with `re.match`; `$` also matches before a final newline.
+- Fix (commit): `fullmatch` everywhere in `bidraft/dashboard/validate.py`.
+- Regression test: tests/regression/test_issue_418_dashboard_names_accept_a_trailing_newline.py
+- Status: fixed
+- Lesson: validate with `fullmatch`; `$` is not "end of string" in Python.
