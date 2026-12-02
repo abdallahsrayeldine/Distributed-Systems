@@ -9,6 +9,7 @@ Config file (JSON): `{"run_dir": "run", "nodes": {"n1": {"argv": [...], "cwd": "
 """
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,17 @@ from bidraft import messages
 from bidraft.launcher import procs
 from bidraft.launcher.procs import ProcessSpec
 from bidraft.transport.server import MessageServer, Reply
+
+NODE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+
+
+def valid_node_id(node_id: object) -> bool:
+    """A plain name: it becomes part of file names in the run directory (ISSUE-415)."""
+    return isinstance(node_id, str) and NODE_ID_RE.fullmatch(node_id) is not None
+
+
+def _invalid(node_id: object) -> dict[str, Any]:
+    return {"ok": False, "code": "INVALID", "data": {"error": "bad node id %r" % (node_id,)}}
 
 
 class Launcher:
@@ -42,6 +54,8 @@ class Launcher:
 
     def spawn(self, node_id: str) -> dict[str, Any]:
         """Start a configured node; no-op if it already runs."""
+        if not valid_node_id(node_id):
+            return _invalid(node_id)
         spec = self.specs.get(node_id)
         if spec is None:
             return {"ok": False, "code": "UNKNOWN_NODE", "data": {"node_id": node_id}}
@@ -53,17 +67,23 @@ class Launcher:
 
     def kill(self, node_id: str, hard: bool = False) -> dict[str, Any]:
         """Stop a node process (found by pidfile); `hard` kills it like a crash (SIGKILL)."""
+        if not valid_node_id(node_id):
+            return _invalid(node_id)
         stopped = procs.stop(self.run_dir, node_id, hard=hard)
         return {"ok": stopped, "code": "OK" if stopped else "NOT_RUNNING",
                 "data": {"node_id": node_id}}
 
     def restart(self, node_id: str) -> dict[str, Any]:
         """Kill (if running) and start again."""
+        if not valid_node_id(node_id):
+            return _invalid(node_id)
         self.kill(node_id)
         return self.spawn(node_id)
 
     def start_edge(self, node_id: str, port: int) -> dict[str, Any]:
         """Create (or reuse) an edge spec from the template and start it."""
+        if not valid_node_id(node_id):
+            return _invalid(node_id)
         if node_id not in self.specs:
             if not self.edge_argv:
                 return {"ok": False, "code": "NO_EDGE_TEMPLATE", "data": {}}
@@ -73,6 +93,8 @@ class Launcher:
 
     def stop_edge(self, node_id: str) -> dict[str, Any]:
         """Stop an edge node and forget its dynamic spec."""
+        if not valid_node_id(node_id):
+            return _invalid(node_id)
         result = self.kill(node_id)
         self.specs.pop(node_id, None)
         return result

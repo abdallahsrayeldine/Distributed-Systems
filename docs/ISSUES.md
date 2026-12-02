@@ -333,3 +333,30 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_413_lint_must_not_depend_on_local_folders.py
 - Status: fixed
 - Lesson: results that depend on untracked local files are not reproducible; the fresh-clone gate (ci-gate-fresh-venv) should also run from a fresh checkout, not only a fresh venv.
+
+## ISSUE-414: edge nodes that died stayed learners of the leader forever
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: after an edge node was stopped, the leader kept it in its learner set (and its load report), kept replicating to it and counted it when deciding how many edges to run.
+- Root cause: the refresh loop only ever added learners from the name-server lookup; nothing removed those that had left it. `RaftNode.remove_learner` also left the node's entry in `peer_load`.
+- Fix (commit): `Node.learn_lookup(records)` forgets edges absent from the lookup; `remove_learner` also clears `peer_load`.
+- Regression test: tests/regression/test_issue_414_dead_edge_nodes_stay_learners_forever.py
+- Status: fixed
+- Lesson: every "add on discovery" path needs a matching "remove on disappearance" path, tested.
+
+## ISSUE-415: the launcher used the node id as a path component without checking it
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: a request such as `spawn ../x` or an id with spaces or a slash made the launcher build a config, pid and data path outside its folders.
+- Root cause: spawn, kill, restart, start-edge and stop-edge accepted any string as `node_id`.
+- Fix (commit): `NODE_ID_RE` (a letter or digit, then up to 31 letters, digits, `_` or `-`) checked with `fullmatch` in `valid_node_id`; the five commands answer `{"ok": false, "code": "INVALID"}` otherwise.
+- Regression test: tests/regression/test_issue_415_launcher_node_id_is_a_path_component.py
+- Status: fixed
+- Lesson: input from a socket is untrusted even on a course machine; validate names before they become paths.
+
+## ISSUE-416: `deploy.py down` put names from a launcher reply into a shell command unquoted
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: a node name such as `n1; touch x` in the LIST reply would have run on the machine over ssh.
+- Root cause: `ctl()` joined its arguments with spaces and `down` did not filter the names.
+- Fix (commit): `ctl()` quotes every argument with `shlex.quote`; `down` uses only names accepted by `valid_node_id` (`safe_names`).
+- Regression test: tests/regression/test_issue_416_deploy_quotes_remote_arguments.py
+- Status: fixed
+- Lesson: anything that crosses into a remote shell is quoted at the single place the command is built.

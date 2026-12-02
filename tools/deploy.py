@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from bidraft.deploy import DeployPlan, Machine  # noqa: E402
 from bidraft.deploy.plan import LAUNCHER_PORT  # noqa: E402
+from bidraft.launcher.launcher import valid_node_id  # noqa: E402
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 DEMO_AUTOSCALE = {"high": 6, "low": 1, "sustain_s": 4, "cooldown_s": 6}
@@ -66,7 +68,12 @@ class Runner:
 def ctl(plan: DeployPlan, *args: str) -> str:
     """The remote command line of the launcher control CLI."""
     return "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s" % (
-        plan.python, LAUNCHER_PORT, " ".join(args))
+        plan.python, LAUNCHER_PORT, " ".join(shlex.quote(a) for a in args))
+
+
+def safe_names(names: list[str]) -> list[str]:
+    """Keep only plain node names: they come from a launcher reply and go into a shell command."""
+    return [n for n in names if valid_node_id(n)]
 
 
 def cmd_files(plan: DeployPlan) -> None:
@@ -138,7 +145,7 @@ def cmd_down(plan: DeployPlan, r: Runner) -> None:
             names = [n["node_id"] for n in json.loads(out)["data"]["nodes"]]
         except (ValueError, KeyError):
             names = []
-        for name in names:
+        for name in safe_names(names):
             r.remote(m, ctl(plan, "kill", name), check=False)
         r.remote(m, STOP_LAUNCHER, check=False)
 

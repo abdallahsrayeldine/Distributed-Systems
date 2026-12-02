@@ -202,3 +202,11 @@ checker over the data copied with ssh after each failure step. The same steps pa
 on localhost. The first rehearsal stopped at the checker (ISSUE-410, `tar` exit status 1 on a live
 file); rehearsal A then passed all twelve steps (about 6 minutes, the long steps are the 75 s auctions).
 Added 4 and 5 voter deployments (`--voters`, deviation V12) and `docs/OWNERSHIP.md` (names still missing).
+
+## 2026-12-02: pre-tag review and its first fixes
+Before tagging, a multi-agent review of the whole branch found real defects; each finding was
+checked by two skeptic agents before being accepted. Fixed so far, each with a red-first regression
+test: dead edges stayed learners (ISSUE-414), launcher node ids were not validated (ISSUE-415),
+`deploy.py down` interpolated unquoted names into a remote shell (ISSUE-416). Still open from the
+review (listed in the next entry when done): SSE stream counter, validator regexes, demo-step
+cleanup on failure, failover timing window, and a few stale docs.
