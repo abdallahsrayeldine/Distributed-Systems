@@ -1,0 +1,413 @@
+# Wire protocol
+
+*Generated from `bidraft/messages.py` by `tools/gen_protocol.py`. Do not edit by hand.*
+
+All messages are JSON, one object per line over TCP. Every message carries `type`, `from`
+(sender id) and `req_id`; a reply also carries `reply_to` (the request's `req_id`). Raft messages
+carry `term`. Times are integer milliseconds. The set follows plan Section 7; types marked with a
+deviation id (see `DEVIATIONS.md`) are additions. The Bully messages (ELECTION, ANSWER,
+COORDINATOR) are removed: Raft is the only election.
+
+Replies to requests use `RESULT` (or `NOT_LEADER`); streaming updates use `EVENT`.
+
+## Raft (between voters, and from the leader to edge nodes)
+
+### REQUEST_VOTE
+Ask for a vote (or a pre-vote, D26). From **candidate** to **voter**.
+Required fields: `term`, `candidate_id`, `last_log_index`, `last_log_term`, `prevote`.
+
+```json
+{
+  "type": "REQUEST_VOTE",
+  "from": "n2",
+  "req_id": "n2-31",
+  "term": 3,
+  "candidate_id": "n2",
+  "last_log_index": 7,
+  "last_log_term": 2,
+  "prevote": false
+}
+```
+
+### VOTE
+Answer to REQUEST_VOTE. From **voter** to **candidate**.
+Required fields: `term`, `granted`, `prevote`.
+
+```json
+{
+  "type": "VOTE",
+  "from": "n1",
+  "req_id": "n1-9",
+  "reply_to": "n2-31",
+  "term": 3,
+  "granted": true,
+  "prevote": false
+}
+```
+
+### APPEND_ENTRIES
+Replicate entries; empty `entries` is the heartbeat. From **leader** to **voter or edge node**.
+Required fields: `term`, `leader_id`, `prev_log_index`, `prev_log_term`, `entries`, `leader_commit`, `sent_ms`.
+
+```json
+{
+  "type": "APPEND_ENTRIES",
+  "from": "n1",
+  "req_id": "n1-40",
+  "term": 3,
+  "leader_id": "n1",
+  "prev_log_index": 6,
+  "prev_log_term": 2,
+  "entries": [
+    {
+      "index": 7,
+      "term": 2,
+      "type": "BID",
+      "ts": 1764684000000,
+      "req_id": "alice-12",
+      "data": {
+        "auction_id": "a1",
+        "user": "alice",
+        "amount": 15
+      }
+    }
+  ],
+  "leader_commit": 6,
+  "sent_ms": 1764684000100
+}
+```
+
+### APPEND_REPLY
+Answer to APPEND_ENTRIES; carries the node's load for the autoscaler. From **voter or edge node** to **leader**.
+Required fields: `term`, `success`, `match_index`, `conflict_index`, `load`, `echo_ms`.
+
+```json
+{
+  "type": "APPEND_REPLY",
+  "from": "n2",
+  "req_id": "n2-33",
+  "reply_to": "n1-40",
+  "term": 3,
+  "success": true,
+  "match_index": 7,
+  "conflict_index": 0,
+  "load": 12,
+  "echo_ms": 1764684000100
+}
+```
+
+## Name server (plan Section 4)
+
+### REGISTER
+Register a node (SRV-style record) with the name server. From **node** to **name server**.
+Required fields: `node_id`, `role`, `host`, `port`.
+
+```json
+{
+  "type": "REGISTER",
+  "from": "n1",
+  "req_id": "n1-1",
+  "node_id": "n1",
+  "role": "voter",
+  "host": "128.214.11.91",
+  "port": 47001,
+  "ttl_s": 30
+}
+```
+
+### HEARTBEAT
+Keep the record alive; three missed heartbeats remove it. From **node** to **name server**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "HEARTBEAT",
+  "from": "n1",
+  "req_id": "n1-2",
+  "node_id": "n1"
+}
+```
+
+### LOOKUP
+Look up addresses (SRV-style query); the reply lists records with priority, weight, port and ttl. From **node or user** to **name server**.
+
+```json
+{
+  "type": "LOOKUP",
+  "from": "alice",
+  "req_id": "alice-1",
+  "role": "voter"
+}
+```
+
+## Users and gateways
+
+### CREATE_AUCTION
+Create an auction (appended to the log by the leader). From **user** to **gateway or edge node**.
+Required fields: `seller`, `item`, `start_price`, `duration_ms`.
+
+```json
+{
+  "type": "CREATE_AUCTION",
+  "from": "seller1",
+  "req_id": "seller1-1",
+  "seller": "seller1",
+  "item": "old lamp",
+  "start_price": 10,
+  "duration_ms": 120000,
+  "increment": 1
+}
+```
+
+### DEPOSIT
+Add credits to a balance. From **user** to **gateway or edge node**.
+Required fields: `user`, `amount`.
+
+```json
+{
+  "type": "DEPOSIT",
+  "from": "alice",
+  "req_id": "alice-2",
+  "user": "alice",
+  "amount": 100
+}
+```
+
+### PLACE_BID
+Bid a fixed `amount` or give a `max` for automatic bidding (exactly one of the two). From **user** to **gateway or edge node**.
+Required fields: `auction_id`, `user`.
+
+```json
+{
+  "type": "PLACE_BID",
+  "from": "alice",
+  "req_id": "alice-3",
+  "auction_id": "a1",
+  "user": "alice",
+  "max": 40
+}
+```
+
+### RESULT
+Generic answer: `ok`, `code` (OK or an error code), `data` and, for log entries, the `index`. From **any node** to **requester**.
+Required fields: `ok`, `code`, `data`.
+
+```json
+{
+  "type": "RESULT",
+  "from": "n1",
+  "req_id": "n1-50",
+  "reply_to": "alice-3",
+  "ok": true,
+  "code": "OK",
+  "index": 8,
+  "data": {
+    "auction_id": "a1",
+    "price": 16,
+    "leader": "alice",
+    "leading": true,
+    "deadline": 1764684120000,
+    "extended": false
+  }
+}
+```
+
+### NOT_LEADER
+A write reached a node that is not the leader; `leader` says where to go (or null). From **follower or edge node** to **requester**.
+Required fields: `leader`.
+
+```json
+{
+  "type": "NOT_LEADER",
+  "from": "n2",
+  "req_id": "n2-60",
+  "reply_to": "alice-3",
+  "leader": {
+    "id": "n1",
+    "host": "128.214.11.91",
+    "port": 47001
+  }
+}
+```
+
+### QUERY (added: V11)
+Read committed state from the node's local copy: `what` is auctions, auction or balance. From **user or dashboard** to **any node**.
+Required fields: `what`.
+
+```json
+{
+  "type": "QUERY",
+  "from": "alice",
+  "req_id": "alice-4",
+  "what": "auction",
+  "auction_id": "a1"
+}
+```
+
+### SUBSCRIBE
+Watch one auction (or `*` for all). `since` replays committed events after that log index. From **watcher** to **any node**.
+Required fields: `auction_id`.
+
+```json
+{
+  "type": "SUBSCRIBE",
+  "from": "watcher1",
+  "req_id": "watcher1-1",
+  "auction_id": "a1",
+  "since": 0
+}
+```
+
+### EVENT
+A committed change, always with its log index so watchers can order and de-duplicate. From **any node** to **watcher**.
+Required fields: `index`, `event`.
+
+```json
+{
+  "type": "EVENT",
+  "from": "n3",
+  "req_id": "n3-70",
+  "index": 8,
+  "event": {
+    "event": "BID",
+    "index": 8,
+    "auction_id": "a1",
+    "user": "alice",
+    "kind": "max",
+    "value": 40,
+    "price": 16,
+    "leader": "alice"
+  }
+}
+```
+
+## Operations, testing and the dashboard
+
+### START_EDGE
+Autoscaler asks a launcher to start an edge node. From **leader** to **launcher**.
+Required fields: `node_id`, `port`.
+
+```json
+{
+  "type": "START_EDGE",
+  "from": "n1",
+  "req_id": "n1-80",
+  "node_id": "e1",
+  "port": 47011
+}
+```
+
+### STOP_EDGE
+Autoscaler asks a launcher to stop an edge node. From **leader** to **launcher**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "STOP_EDGE",
+  "from": "n1",
+  "req_id": "n1-81",
+  "node_id": "e1"
+}
+```
+
+### STATUS
+Role, term, leader, commit/applied index, load, readiness, per-peer replication state. From **anyone** to **any node**.
+
+```json
+{
+  "type": "STATUS",
+  "from": "dashboard",
+  "req_id": "dash-1"
+}
+```
+
+### FAULT
+Inject a fault (drop or delay messages, partition, heal). Testing only. From **test script or dashboard** to **any node**.
+Required fields: `action`.
+
+```json
+{
+  "type": "FAULT",
+  "from": "dashboard",
+  "req_id": "dash-2",
+  "action": "partition",
+  "targets": [
+    "n1"
+  ]
+}
+```
+
+### LOG_TAIL (added: V08)
+The last `n` committed log entries. From **dashboard** to **any node**.
+
+```json
+{
+  "type": "LOG_TAIL",
+  "from": "dashboard",
+  "req_id": "dash-3",
+  "n": 20
+}
+```
+
+### METRICS (added: V08)
+Latency p50/p95, committed bids per second, last failover time. From **dashboard** to **any node**.
+
+```json
+{
+  "type": "METRICS",
+  "from": "dashboard",
+  "req_id": "dash-4"
+}
+```
+
+## Per-machine launcher (decision D06, deviation V04)
+
+### SPAWN (added: V04)
+Start a node process. From **dashboard or leader** to **launcher**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "SPAWN",
+  "from": "dashboard",
+  "req_id": "dash-5",
+  "node_id": "n1"
+}
+```
+
+### KILL (added: V04)
+Kill a node process (found by pidfile, never by name; ISSUE-006). From **dashboard** to **launcher**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "KILL",
+  "from": "dashboard",
+  "req_id": "dash-6",
+  "node_id": "n1"
+}
+```
+
+### RESTART (added: V04)
+Kill and start a node process again. From **dashboard** to **launcher**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "RESTART",
+  "from": "dashboard",
+  "req_id": "dash-7",
+  "node_id": "n1"
+}
+```
+
+### LIST (added: V04)
+List the node processes this launcher manages. From **dashboard** to **launcher**.
+
+```json
+{
+  "type": "LIST",
+  "from": "dashboard",
+  "req_id": "dash-8"
+}
+```
