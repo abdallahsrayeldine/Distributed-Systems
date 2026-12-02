@@ -56,4 +56,12 @@ issue-to-regression-test link, secret scan. Local venv in `.venv/` (ignored). Re
 **Hurdle (ISSUE-002).** mypy refused `python_version = "3.8"`. Removed the pin; ruff and the 3.8 CI job guard
 compatibility. Regression test added.
 
-**Next.** First commit and push, show the author check, then write `docs/IMPLEMENTATION_PLAN.md` and stop for approval.
+**First commit pushed.** `chore: scaffold repo ...` on `origin/main`; author check showed
+`abdallahsrayeldine <srayeldine@gmail.com>` and no trailer.
+
+**Phase 1 written.** `docs/IMPLEMENTATION_PLAN.md`: module layout, on-disk formats, message-to-module map,
+demo mapped to plan Section 8, test strategy and slices S0-S14 with tiers and a cut line. Three gaps in the plan
+surfaced while writing it and are logged as proposed deviations V07-V09 (EXTEND derived inside BID,
+LOG_TAIL/METRICS messages, replicated idempotency table), awaiting approval.
+
+**Next.** Stop for the Phase 1 checkpoint; after approval start S1 (messages, transport, logging).
