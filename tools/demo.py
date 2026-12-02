@@ -32,7 +32,10 @@ async def checker_over_ssh(plan: DeployPlan) -> str:
     """Copy the voters' data here and run the invariant checker; "" when all invariants hold."""
     def work() -> str:
         with tempfile.TemporaryDirectory(prefix="bidraft-demo-") as tmp:
-            collect_data(plan, tmp)
+            try:
+                collect_data(plan, tmp)
+            except SystemExit as exc:            # a failed copy fails the step, not the process
+                raise AssertionError(str(exc)) from exc
             logs, commit = load_run(Path(tmp))
             report = check(logs, commit, None, AuctionState)
             return "" if report.ok else "; ".join(str(v) for v in report.violations)

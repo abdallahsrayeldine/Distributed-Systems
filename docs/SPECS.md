@@ -50,7 +50,7 @@ Values marked *tunable* live in config, never in code.
 | Money | no reservation; SETTLE after CLOSE; payment id makes it idempotent | Plan 2, 5.2 |
 | Fallback | winner cannot pay: next-highest bidder, paying their own highest standing price | Plan 5.2, Dec. D09 |
 | Idempotency | unique request id, leader remembers the answer | Plan 5.2 |
-| Demo auction length | 90-120 s | Dec. D11 |
+| Demo auction length | 90-120 s (D11); the demo uses 75 s, see V13 | Dec. D11 |
 
 ## Live feed and scaling
 | Spec | Value | Source |
@@ -110,6 +110,6 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 ## Demo and voter counts
 | Spec | Value | Source |
 |---|---|---|
-| Demo auction length | 75 s (anti-sniping window 60 s, V07) | DEMO_SCRIPT |
+| Demo auction length | 75 s (anti-sniping window 60 s, V07; deviation V13 from the 90-120 s of D11) | DEMO_SCRIPT |
 | Demo runner | `python tools/demo.py [--steps a,b] [--voters 3\|4\|5] [--autoscale]`; exit code 0 when all steps pass | D33 |
 | Voter counts | 3 (default), 4 or 5 via `tools/deploy.py --voters N`; extra voters n4, n5 on svm-11 and svm-11-2 at ports 47021, 47022 | V12 |

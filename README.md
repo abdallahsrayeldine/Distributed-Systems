@@ -30,8 +30,8 @@ flowchart LR
 |---|---|
 | `bidraft/` | The system: one sub-package per component, each with its own README (added with the component) |
 | `tests/` | `unit/`, `scenarios/` (simulated network), `regression/` (one test per issue), `hygiene/` (repo guards), `multiprocess/`, `ui/` |
-| `docs/` | Project record: `DECISIONS`, `DEVIATIONS`, `ISSUES`, `JOURNAL`, `SPECS`, `REFERENCES` (more added as we go) |
-| `tools/` | Developer tooling (git hook installer) |
+| `docs/` | Project record: `DECISIONS`, `DEVIATIONS`, `ISSUES`, `JOURNAL`, `SPECS`, `REFERENCES`, `PROTOCOL`, `CONTRACTS`, `IMPLEMENTATION_PLAN`, and for the presentation `DEMO_SCRIPT`, `RESULTS`, `OWNERSHIP` |
+| `tools/` | Operator and developer tools: `deploy.py` (svm deployment, tunnels, checker), `demo.py` (the demo steps), `measure.py` (measurements), `gen_protocol.py`, `install_hooks.py` (git hook) |
 | `.github/workflows/ci.yml` | CI guardrails run on every push |
 
 ## Quickstart

@@ -83,7 +83,7 @@ feature, not a delay. Keep two terminals visible: the CLI and the dashboard admi
 - **Honest note**: our measurement shows no latency benefit from edges in our setup (`docs/RESULTS.md` section 2), only that they work and cost nothing.
 
 ### 13. Four and five voters (`--voters`)
-- **Do**: `python tools/deploy.py down`, `python tools/deploy.py --demo --voters 5 sync`, `... up`, then `python tools/demo.py --voters 5 --autoscale --steps ready,kill` and kill a second voter by hand.
+- **Do**: `python tools/deploy.py down`, `python tools/deploy.py clean` (the data directories of the old size must go, ISSUE-412), `python tools/deploy.py --demo --voters 5 sync`, `... up`, then `python tools/demo.py --voters 5 --autoscale --steps ready,kill` and kill a second voter by hand.
 - **Expect**: five voters, quorum 3; with two voters down bidding continues; with three down it stops and resumes when one returns.
 - **If it fails**: stay on 3 voters; say it is a config option (`expected_voters`) shown in the scenario tests.
 

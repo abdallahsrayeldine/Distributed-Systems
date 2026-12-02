@@ -9,7 +9,7 @@ benchmarks.
 
 ## 1. Write throughput and latency (sweep of closed-loop bidders)
 
-Each worker bids on one of four long auctions, one request at a time (`PLACE_BID`, committed on
+Each worker bids on its own long auction (one auction per worker), one request at a time (`PLACE_BID`, committed on
 a majority before the reply). Two sweeps: before and after ISSUE-402 (pipelined replication).
 
 | workers | before: bids/s | p50 ms | p95 ms | after: bids/s | p50 ms | p95 ms |
@@ -55,9 +55,13 @@ on voters and on edges behave the same, and the extra edges cost nothing measura
 
 The killed node is the leader found by STATUS; the kill goes through that machine's launcher
 (`kill --hard`, SIGKILL). A probe client writes a small deposit every 50 ms. "Outage" is the time
-from the kill until the first write started after it was acknowledged (so it includes the
-election, the new leader becoming ready and the client's retry); "ready" is the new leader's own
-`failover_ms` metric.
+from just before the kill command is sent until the first write that started after the command
+had returned was acknowledged (so it includes the election, the new leader becoming ready and the
+client's retry; ISSUE-423 made the start of that write later than before, the rows below were
+measured earlier, so they may be low by the launcher round trip, tens of ms). `failover_ms` is
+the new leader's own metric: from the moment it noticed the leader was lost until it knew a new
+one, so it does **not** include the time the followers needed to detect the failure (the election
+timeout); the client outage does.
 
 | run | killed | new leader | client outage ms | new leader failover_ms |
 |---|---|---|---|---|
@@ -82,7 +86,7 @@ measured on a freshly deployed cluster. Sweep: 8 s per level.
 |---|---|---|---|---|
 | 3 | 2 | 162 / 211 / 201 | 18.4 | 1662 ms (5) |
 | 4 | 3 | 109 / 177 / 164 | 21.2 | 1146 ms (3) |
-| 5 | 3 | 93 / 120 / 111 | 24.3 | 1153 ms (4) |
+| 5 | 3 | 93 / 120 / 111 | 24.3 | 1141 ms (4; mean of the two middle runs) |
 
 Reading: more voters cost throughput (every entry goes to more disks and the leader sends more
 messages; two machines also host two voters), as expected for Raft. Failover time does not depend on

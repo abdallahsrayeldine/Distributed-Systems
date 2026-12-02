@@ -62,12 +62,13 @@ async def run_bids(
     latencies: list[float] = []
     codes: Counter[str] = Counter()
     sent_total = 0
+    committed = 0                               # replies that carry a log index
     end = time.monotonic() + duration_s
     clients = [UserClient("%s-u%d" % (prefix, w), cluster, entry, request_timeout_s=5.0)
                for w in range(workers)]
 
     async def worker(w: int) -> None:
-        nonlocal sent_total
+        nonlocal sent_total, committed
         client, user = clients[w], "%s-u%d" % (prefix, w)
         auction = ids[w % len(ids)]
         amount = 100 + w * 1_000_000
@@ -81,6 +82,8 @@ async def run_bids(
                                        user=user, amount=amount)
             latencies.append((time.monotonic() - t0) * 1000)
             codes["OK" if reply.get("ok") else str(reply.get("code"))] += 1
+            if reply.get("index") is not None:   # accepted, or refused by the state machine
+                committed += 1                   # (timeouts and UNAVAILABLE have no index)
 
     started = time.monotonic()
     try:
@@ -92,7 +95,7 @@ async def run_bids(
     accepted = codes.get("OK", 0)
     return {"kind": "bids", "workers": workers, "auctions": len(ids),
             "duration_s": round(elapsed, 2), "sent": sent_total,
-            "committed_per_s": round(len(latencies) / elapsed, 1),
+            "committed_per_s": round(committed / elapsed, 1),
             "accepted_per_s": round(accepted / elapsed, 1), "codes": dict(codes),
             "latency_ms": summarize(latencies)}
 

@@ -109,8 +109,15 @@ def cmd_failover(plan: DeployPlan, args: argparse.Namespace) -> None:
     save("failover", rows)
     outages = sorted(r["outage_ms"] for r in rows if r["outage_ms"] is not None)
     if outages:
-        print("outage ms: min %d median %d max %d" % (outages[0], outages[len(outages) // 2],
-                                                      outages[-1]))
+        print("outage ms: min %d median %.0f max %d" % (outages[0], median_ms(outages),
+                                                        outages[-1]))
+
+
+def median_ms(values: list[int]) -> float:
+    """Median of a list of milliseconds (the mean of the two middle values for an even count)."""
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return float(ordered[mid]) if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 
 def print_sweep(rows: list[dict[str, Any]]) -> None:

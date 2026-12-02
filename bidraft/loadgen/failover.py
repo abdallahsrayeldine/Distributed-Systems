@@ -51,14 +51,15 @@ async def measure_failover(cluster: Cluster, kill: Callable[[str], Awaitable[Non
     task = asyncio.ensure_future(probe())
     try:
         await asyncio.sleep(warmup_s)
-        t_kill = time.monotonic()
+        t_kill = time.monotonic()                # the outage is counted from here...
         await kill(leader)
-        end = t_kill + timeout_s
+        t_killed = time.monotonic()              # ...but only a probe sent after the kill returned
+        end = t_kill + timeout_s                 # can have been served by a new leader (ISSUE-423)
         recovered: float | None = None
         while time.monotonic() < end and recovered is None:
             await asyncio.sleep(0.05)
             for t0, t1, ok in probes:
-                if ok and t0 > t_kill:
+                if ok and t0 > t_killed:
                     recovered = t1
                     break
         new_leader = None

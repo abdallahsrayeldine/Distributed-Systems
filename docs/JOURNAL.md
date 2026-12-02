@@ -210,3 +210,16 @@ test: dead edges stayed learners (ISSUE-414), launcher node ids were not validat
 `deploy.py down` interpolated unquoted names into a remote shell (ISSUE-416). Still open from the
 review (listed in the next entry when done): SSE stream counter, validator regexes, demo-step
 cleanup on failure, failover timing window, and a few stale docs.
+
+## 2026-12-02: pre-tag review, the rest of the fixes
+Also fixed, each red first: the live-feed slot given back twice (ISSUE-417), dashboard names
+validated with `fullmatch` (ISSUE-418), demo steps that left the cluster damaged after a failure
+(ISSUE-419, a `restore()` owned by `run_steps`), the edges step passing on an old autoscaler entry
+(ISSUE-420), a shared seller in the kill step (ISSUE-421), throughput counting failed requests
+(ISSUE-422), the failover probe window (ISSUE-423), a failed data copy aborting the demo run
+(ISSUE-424), the median of an even count (ISSUE-425). Not fixed on purpose: pid-reuse protection on
+Windows (ISSUE-426, wontfix; the launcher runs on Linux). Documentation corrected: RESULTS (one
+auction per worker, failover wording, the 5-voter median 1141 ms), SPECS and deviation V13 (demo
+auctions 75 s, not 90-120 s), DEMO_SCRIPT (`clean` before changing the voter count), READMEs of
+demo, metrics, launcher, deploy, node and the repository map. The raw rows of the 4 and 5 voter
+runs are committed under `results/raw/`.

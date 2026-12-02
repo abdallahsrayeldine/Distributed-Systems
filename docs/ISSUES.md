@@ -405,3 +405,48 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_421_kill_step_used_one_seller_in_every_run.py
 - Status: fixed
 - Lesson: when a bug class is fixed in one place, search for the others (grep for fixed user names in the steps).
+
+## ISSUE-422: throughput counted failed requests
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: `committed_per_s` of the load generator included timeouts and UNAVAILABLE replies, so it overstated throughput exactly when the cluster struggled.
+- Root cause: it divided the number of latency samples (one per reply) by the time.
+- Fix (commit): it counts replies that carry a log index (accepted bids and bids the state machine refused, which are committed; timeouts and UNAVAILABLE have none). The earlier numbers in RESULTS.md came from runs without failures, where the two counts are equal.
+- Regression test: tests/regression/test_issue_422_throughput_counted_failed_requests.py
+- Status: fixed
+- Lesson: name a metric for what it measures and count exactly that.
+
+## ISSUE-423: a failover probe acknowledged by the dying leader counted as the recovery
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: the measured outage could be near zero if a probe started while the kill command was still in flight and the old leader acknowledged it.
+- Root cause: probes qualified if they started after the time taken before the kill command was sent.
+- Fix (commit): a probe qualifies only if it started after the kill command returned; the outage is still counted from before the command. RESULTS.md says the older rows may be low by the launcher round trip.
+- Regression test: tests/regression/test_issue_423_failover_probe_acknowledged_by_the_dying_leader.py
+- Status: fixed
+- Lesson: when a measurement's start and its qualifying condition use the same timestamp, ask what can happen in between.
+
+## ISSUE-424: a failed data copy ended the demo run without a result table
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: if the copy of the nodes' data for the checker failed, the process exited in the middle of the run.
+- Root cause: `collect_data` raises `SystemExit`; `run_steps` catches only assertion, connection, key and timeout errors.
+- Fix (commit): `checker_over_ssh` turns it into an `AssertionError`, so the step fails and the table is printed.
+- Regression test: tests/regression/test_issue_424_demo_checker_failure_aborted_the_run.py
+- Status: fixed
+- Lesson: library code called from a runner must not use process exit for errors it expects the caller to report.
+
+## ISSUE-425: wrong median for an even number of runs
+- Date found / by: 2026-12-02, independent pre-tag review (the 5-voter failover row)
+- Symptom: RESULTS.md and the tool said 1153 ms for runs of 1120, 1129, 1153 and 1711 ms; the median is 1141 ms.
+- Root cause: the tool took element `len // 2` of the sorted list (the upper middle value).
+- Fix (commit): `median_ms` averages the two middle values; RESULTS.md corrected.
+- Regression test: tests/regression/test_issue_425_median_of_an_even_number_of_runs.py
+- Status: fixed
+- Lesson: use a tested median, not an index.
+
+## ISSUE-426: no pid-reuse protection on Windows
+- Date found / by: 2026-12-02, independent pre-tag review
+- Symptom: `start_token()` returns nothing on Windows, so a recycled pid is not detected there.
+- Root cause: the token is read from `/proc` (Linux only).
+- Fix (commit): none. The launcher runs only on the Linux svm machines (D20); on the laptop it is used only by tests that start throw-away processes.
+- Regression test: tests/unit/launcher/test_kill_by_pidfile.py::test_a_recycled_pid_is_never_signalled (Linux only, as for ISSUE-006)
+- Status: wontfix (the launcher is not deployed on Windows; the guard test runs on Linux in CI)
+- Lesson: state the supported platform of a safety feature where it is defined.

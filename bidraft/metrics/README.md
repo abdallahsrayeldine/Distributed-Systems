@@ -7,7 +7,8 @@ generator (plan Section 5.5, slice S11; contract `docs/CONTRACTS.md` section 6).
 |---|---|
 | `LatencyRecorder(window)` | sliding window of latency samples; `p50`, `p95`, `max`, `count`, `snapshot()` |
 | `RateCounter(window_ms, now_ms)` | events per second over a window; `mark()`, `rate()`, `snapshot()` |
-| `Stopwatch(now_ms)` | one interval, e.g. failover time: `start()`, `stop()`, `elapsed()` |
+| `Stopwatch(now_ms)` | one interval: `start()`, `stop()`, `elapsed()` |
+| `FailoverWatch(now_ms)` | failover time of one node: `observe(leader)` once per tick; the interval from "leader lost" to "leader known"; `elapsed()`, `last_ms` (ISSUE-408) |
 
 Design notes
 - No I/O and no hidden clock. Time is an integer number of milliseconds from an injected
