@@ -378,3 +378,30 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_418_dashboard_names_accept_a_trailing_newline.py
 - Status: fixed
 - Lesson: validate with `fullmatch`; `$` is not "end of string" in Python.
+
+## ISSUE-419: a failed demo step left nodes down, a partition in place or the name server stopped
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: after an assertion failed inside `kill`, `partition`, `nsdown` or `quorum`, the next step (with `--keep-going`) or the next rehearsal started on a damaged cluster; the `kill` step also recorded the killed node only at its very end.
+- Root cause: each step undid its injected failure only on its success path.
+- Fix (commit): the steps record what they break in the environment (`down`, `faulted`, `ns_down`) through `kill_node` / `spawn_node`; `run_steps` calls `restore()` after a failed step and at the end of the run (starts nodes, starts the name server, heals faults; best effort, reported not raised).
+- Regression test: tests/regression/test_issue_419_failed_demo_step_leaves_cluster_damaged.py
+- Status: fixed
+- Lesson: whoever injects a failure registers its undo in one place that the runner owns.
+
+## ISSUE-420: the edges step passed on an old autoscaler entry
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: with an earlier successful edge start still in STATUS `recent` (the last ten actions), the step passed without its own load having caused anything.
+- Root cause: the step accepted any successful `start` entry.
+- Fix (commit): the step takes the set of (time, edge) starts before opening its watchers and passes only on a start that is not in that set (`started_edges`).
+- Regression test: tests/regression/test_issue_420_edge_step_passed_on_old_autoscaler_entries.py
+- Status: fixed
+- Lesson: a check that can already be true before the action is not a check; take a baseline.
+
+## ISSUE-421: the kill step checked the payment of a seller shared by every run
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: the exact balance check of the seller "kurt" could fail in a second rehearsal when an auction of the first run settled during the second.
+- Root cause: the same cause as ISSUE-411, in the one step that had not been changed: a fixed seller name.
+- Fix (commit): `fresh_user(env, "kurt")` gives a name with a per-run tag.
+- Regression test: tests/regression/test_issue_421_kill_step_used_one_seller_in_every_run.py
+- Status: fixed
+- Lesson: when a bug class is fixed in one place, search for the others (grep for fixed user names in the steps).

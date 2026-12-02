@@ -45,6 +45,9 @@ class DemoEnv:
     autoscale: bool = False              # the cluster runs with the demo autoscaler thresholds
     say: Callable[[str], None] = print
     ctx: dict[str, Any] = field(default_factory=dict)   # values handed from step to step
+    down: set[str] = field(default_factory=set)         # nodes the steps killed and not restarted
+    faulted: set[str] = field(default_factory=set)      # nodes with a fault rule installed
+    ns_down: bool = False                               # the steps stopped the name server
     _clients: list[UserClient] = field(default_factory=list)
 
     def client(self, user: str, entry: list[str] | None = None) -> UserClient:

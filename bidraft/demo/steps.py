@@ -113,6 +113,65 @@ async def wait_converged(env: DemoEnv, nodes: list[str] | None = None,
     await wait_until(cond, timeout_s, "the nodes to apply the same entries")
 
 
+async def kill_node(env: DemoEnv, node: str) -> None:
+    """Hard-kill a node and remember it, so the run can start it again if a step fails."""
+    env.down.add(node)
+    await env.kill(node)
+
+
+async def spawn_node(env: DemoEnv, node: str) -> None:
+    """Start a node and forget that it was down."""
+    await env.spawn(node)
+    env.down.discard(node)
+
+
+def fresh_user(env: DemoEnv, base: str) -> str:
+    """`base` plus a tag that is the same within one run and different between runs (ISSUE-411)."""
+    if "tag" not in env.ctx:
+        env.ctx["tag"] = int(time.time() * 1000) % 1_000_000_000
+    return "%s%d" % (base, env.ctx["tag"])
+
+
+def started_edges(statuses: list[dict[str, Any] | None]) -> set[tuple[int, str]]:
+    """(time, edge id) of every successful autoscaler start that the given STATUS replies list."""
+    found: set[tuple[int, str]] = set()
+    for st in statuses:
+        for item in ((st or {}).get("autoscale") or {}).get("recent", []):
+            if item.get("action") == "start" and item.get("ok"):
+                found.add((int(item.get("ts", 0)), str(item.get("edge"))))
+    return found
+
+
+async def restore(env: DemoEnv) -> None:
+    """Undo what the steps injected: start killed nodes, start the name server, heal faults.
+
+    Best effort and idempotent: a failure here is reported, never raised (the run's result is
+    already decided).
+    """
+    for node in sorted(env.down):
+        try:
+            await spawn_node(env, node)
+            if env.ctx.get("killed") == node:
+                del env.ctx["killed"]                # the restart step must not do it again
+            env.say("    restored: started %s again" % node)
+        except Exception as exc:
+            env.say("    could not restore %s: %r" % (node, exc))
+    if env.ns_down and env.start_ns is not None:
+        try:
+            await env.start_ns()
+            env.ns_down = False
+            env.say("    restored: started the name server again")
+        except Exception as exc:
+            env.say("    could not restore the name server: %r" % (exc,))
+    for node in sorted(env.faulted):
+        try:
+            await env.client("restore").read("FAULT", node=node, action="heal")
+            env.faulted.discard(node)
+            env.say("    restored: healed the faults of %s" % node)
+        except Exception as exc:
+            env.say("    could not heal %s: %r" % (node, exc))
+
+
 async def checker_ok(env: DemoEnv) -> None:
     """Run the invariant checker and fail with its violations."""
     problems = await env.check()
@@ -247,12 +306,14 @@ async def step_close_and_pay(env: DemoEnv) -> None:
 
 async def step_leader_killed(env: DemoEnv) -> None:
     """Kill the leader before the deadline: a new leader closes and settles."""
-    seller_before = await balance(env, "kurt")
-    aid = await create(env, "kurt", "failover guitar", env.auction_s)
+    seller = fresh_user(env, "kurt")
+    seller_before = await balance(env, seller)
+    aid = await create(env, seller, "failover guitar", env.auction_s)
     assert (await bid(env, "alice", aid, amount=30))["ok"]
     old = await wait_leader(env)
     env.say("    killing leader %s (SIGKILL)" % old)
-    await env.kill(old)
+    await kill_node(env, old)
+    env.ctx["killed"] = old
     survivors = [n for n in env.voters if n != old]
     new = await wait_leader(env, survivors)
     assert new != old
@@ -262,8 +323,7 @@ async def step_leader_killed(env: DemoEnv) -> None:
     assert view["status"] == "settled" and view["outcome"]["winner"] == "bob", view
     price = int(view["outcome"]["price"])
     await wait_converged(env, survivors)
-    assert await balance(env, "kurt") == seller_before + price, "paid not exactly once"
-    env.ctx["killed"] = old
+    assert await balance(env, seller) == seller_before + price, "paid not exactly once"
     env.say("    %s took over, bob won at %d, settled once" % (new, price))
     await checker_ok(env)
 
@@ -271,7 +331,7 @@ async def step_leader_killed(env: DemoEnv) -> None:
 async def step_restart_server(env: DemoEnv) -> None:
     """Start the killed server again: it catches up and agrees."""
     node = env.ctx["killed"]
-    await env.spawn(node)
+    await spawn_node(env, node)
     await wait_converged(env, timeout_s=60)
     env.say("    %s is back and applied the same entries as the others" % node)
     await checker_ok(env)
@@ -284,6 +344,7 @@ async def step_partition(env: DemoEnv) -> None:
     old_term = (await status(env, old) or {})["term"]
     env.say("    cutting leader %s off from %s" % (old, ", ".join(others)))
     ops = env.client("ops")
+    env.faulted.add(old)
     reply = await ops.read("FAULT", node=old, action="partition", targets=others)
     assert reply.get("ok"), reply
     try:
@@ -302,6 +363,7 @@ async def step_partition(env: DemoEnv) -> None:
         env.say("    new leader %s (term > %s); %s refuses writes" % (new, old_term, old))
     finally:
         await ops.read("FAULT", node=old, action="heal")
+        env.faulted.discard(old)
     await wait_converged(env, timeout_s=60)
     await checker_ok(env)
 
@@ -310,6 +372,7 @@ async def step_name_server_down(env: DemoEnv) -> None:
     """Stop the name server: bidding continues; start it again."""
     assert env.stop_ns is not None and env.start_ns is not None, "no name server hooks"
     aid = await create(env, "sally", "ns table", env.auction_s)
+    env.ns_down = True
     await env.stop_ns()
     env.say("    name server stopped")
     try:
@@ -319,6 +382,7 @@ async def step_name_server_down(env: DemoEnv) -> None:
         assert r["ok"], r
     finally:
         await env.start_ns()
+        env.ns_down = False
     env.say("    bids 12 and 13 were accepted without it; name server started again")
     await wait_converged(env)
     await checker_ok(env)
@@ -329,6 +393,7 @@ async def step_edge_scaling(env: DemoEnv) -> None:
     assert env.autoscale, "the cluster was not started with the demo autoscaler thresholds"
     aid = await create(env, "sally", "scale piano", env.auction_s)
     node = env.voters[0]
+    before = started_edges([await status(env, v) for v in env.voters])
     addr = env.cluster.resolve(node)
     assert addr is not None
     writers: list[asyncio.StreamWriter] = []
@@ -347,12 +412,9 @@ async def step_edge_scaling(env: DemoEnv) -> None:
             drains.append(asyncio.ensure_future(drain()))
 
         async def edge_started() -> str | None:
-            leader = await ready_leader(env)
-            st = await status(env, leader) if leader else None
-            for item in (st or {}).get("autoscale", {}).get("recent", []):
-                if item.get("action") == "start" and item.get("ok"):
-                    return str(item.get("edge"))
-            return None
+            # only a start that is new since before the load counts (the log keeps old ones)
+            new = started_edges([await status(env, v) for v in env.voters]) - before
+            return str(sorted(new)[-1][1]) if new else None
         edge = await wait_until(edge_started, 90, "the leader to start an edge node")
         env.say("    load on %s made the leader start edge node %s" % (node, edge))
     finally:
@@ -372,7 +434,7 @@ async def step_quorum(env: DemoEnv) -> None:
     leader = await wait_leader(env)
     victims = [v for v in env.voters if v != leader][:can_lose]
     for v in victims:
-        await env.kill(v)
+        await kill_node(env, v)
     env.say("    %d of %d voters: killed %s, a majority of %d remains" % (
         n, n, ", ".join(victims), majority))
     alive = [v for v in env.voters if v not in victims]
@@ -380,18 +442,18 @@ async def step_quorum(env: DemoEnv) -> None:
     r = await bid(env, "alice", aid, amount=12)
     assert r["ok"], "a majority is alive, the bid must be accepted: %r" % (r,)
     extra = next(v for v in alive if v != leader)
-    await env.kill(extra)
+    await kill_node(env, extra)
     env.say("    killed %s as well: no majority is left" % extra)
     stuck = await env.client("bob", [v for v in alive if v != extra]).write(
         "PLACE_BID", deadline_s=6.0, auction_id=aid, user="bob", amount=20)
     assert not stuck["ok"], "without a majority nothing may be committed: %r" % (stuck,)
-    await env.spawn(extra)
+    await spawn_node(env, extra)
     # the refused bid may still be committed now (it reached the leader's log): that is correct
     # Raft behaviour, so the new bid is higher and only its acceptance is checked
     r = await bid(env, "carol", aid, amount=25)
     assert r["ok"], "a bid must be accepted again once a majority is back: %r" % (r,)
     for v in victims:
-        await env.spawn(v)
+        await spawn_node(env, v)
     await wait_converged(env, timeout_s=90)
     env.say("    majority back: bids accepted again; every voter caught up")
     await checker_ok(env)
@@ -435,7 +497,9 @@ async def run_steps(env: DemoEnv, names: list[str] | None = None,
             detail = "%s: %s" % (type(exc).__name__, exc)
             env.say("    FAILED %s" % detail)
             results.append(StepResult(name, False, time.monotonic() - started, detail))
+            await restore(env)               # a failed step may have left things broken
             if not keep_going:
                 break
+    await restore(env)                       # nodes the last steps left down, faults, name server
     await env.close()
     return results
