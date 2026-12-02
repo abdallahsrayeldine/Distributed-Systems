@@ -134,3 +134,8 @@ all 15 tests green.
 
 **Next.** Wait for the user's CI report for `main` and `docs/record-approvals`, then the svm output (S0b);
 then S1 (messages, transport, logging) on its own branch.
+
+## 2026-12-02 (evening): core components integrated
+- Workflow builds landed: state machine (176 tests), transport, faults, observability, metrics, Raft node with in-process simulator and scenarios. Adversarial reviewers found ISSUE-101, 102, 301..308 (recorded in ISSUES.md, each with a regression test).
+- Integrated tree: 733 passed, 1 skipped (Linux-only), ruff and mypy clean on the laptop.
+- Next: node wiring (gateway, feed, leader duties) in `bidraft/node/`, then multiprocess localhost tests.

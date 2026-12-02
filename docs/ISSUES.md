@@ -72,3 +72,93 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_004_precommit_hook.py::test_hook_does_not_depend_on_make
 - Status: fixed
 - Lesson: a guardrail that does not run on the real machine is only a claim; prove it fires (see JOURNAL).
+
+## ISSUE-101: a client request id could poison the leader's internal ids
+- Date found / by: 2026-12-02, adversarial review of the state machine
+- Symptom: a client PLACE_BID/DEPOSIT sent with `req_id = "close:<aid>"` (or `settle:<aid>:<n>`) was stored in the idempotency table first; the leader's real CLOSE/SETTLE then came back as a stored duplicate, changed nothing, and `auctions_due()` listed the auction for ever.
+- Root cause: the idempotency table is keyed by req_id alone (D25) and the leader's own entries use reserved id shapes that clients could also send.
+- Fix (commit): the state machine refuses reserved ids on foreign entry types with INVALID, not stored, so leader entries always reach their handler.
+- Regression test: tests/regression/test_issue_101_reserved_req_id_poisoning.py
+- Status: fixed
+- Lesson: ids that the system generates must live in a namespace clients cannot write to.
+
+## ISSUE-102: unguarded behaviour found by mutation testing of the state machine
+- Date found / by: 2026-12-02, adversarial-tests reviewer
+- Symptom: four mutants survived the first suite: overwriting `first_bid` on a repeat bid, ordering fallback candidates by username, treating `"increment": null` as INVALID, and dropping `payments`/`candidates`/`first_bid` from the digest. They change who is charged when the winner cannot pay, or hide a replica divergence from the checker.
+- Root cause: tests asserted outcomes but not the candidate order or what the digest covers.
+- Fix (commit): tests added that pass on the correct code and fail on each mutant.
+- Regression test: tests/regression/test_issue_102_pin_candidate_order_and_digest.py
+- Status: fixed
+- Lesson: run a mutation pass on the code where a wrong answer costs someone money.
+
+## ISSUE-301: deeply nested JSON crashed connection tasks
+- Date found / by: 2026-12-02, transport reviewer
+- Symptom: a line of 200000 `[` raised RecursionError out of `decode_line`, killing the server connection task and the client reader task; the line was not counted as malformed.
+- Root cause: `json.loads` raises RecursionError, not ValueError.
+- Fix (commit): `decode_line` maps it to MalformedMessage.
+- Regression test: tests/regression/test_issue_301_deeply_nested_json.py
+- Status: fixed
+- Lesson: parse untrusted input behind one function that converts every failure to one error type.
+
+## ISSUE-302: FAULT delay_to accepted absurd values
+- Date found / by: 2026-12-02, transport reviewer
+- Symptom: a 400-digit `ms` was accepted and then raised OverflowError on every send to that destination; large finite values blocked the destination queue.
+- Root cause: no upper bound on delay and jitter.
+- Fix (commit): values over a cap are rejected by the FAULT handler.
+- Regression test: tests/regression/test_issue_302_fault_delay_cap.py
+- Status: fixed
+- Lesson: validate injected faults like any other input.
+
+## ISSUE-303: unbounded handler tasks per connection
+- Date found / by: 2026-12-02, transport reviewer
+- Symptom: with `concurrent_async=True` a client flooding one connection grew the number of live handler tasks without limit.
+- Root cause: the read loop never paused while handlers were waiting (for example for a Raft commit).
+- Fix (commit): reading stops while `max_inflight_per_conn` handlers of that connection are running (TCP back-pressure).
+- Regression test: tests/regression/test_issue_303_bounded_concurrent_handlers.py
+- Status: fixed
+- Lesson: every concurrency fan-out needs a bound.
+
+## ISSUE-304: one unexpected error silently killed a destination's sender
+- Date found / by: 2026-12-02, transport reviewer
+- Symptom: a resolver returning a bad address made `open_connection` raise UnicodeError; the sender task ended, queued messages were never sent, no reconnect happened.
+- Root cause: `_connect` caught only OSError/TimeoutError.
+- Fix (commit): the sender logs the error, backs off and carries on.
+- Regression test: tests/regression/test_issue_304_sender_survives_unexpected_error.py
+- Status: fixed
+- Lesson: background tasks must never die silently.
+
+## ISSUE-305: NodeLog.log could raise
+- Date found / by: 2026-12-02, observability reviewer
+- Symptom: non-string dict keys, circular references or a disk error made `log()` raise into the caller.
+- Root cause: `json.dumps(default=str)` does not cover those cases; OSError was unhandled.
+- Fix (commit): `log()` never raises; failures are counted.
+- Regression test: tests/regression/test_issue_305_nodelog_never_raises.py
+- Status: fixed
+- Lesson: logging must not be able to take a node down.
+
+## ISSUE-306: a cut last log line corrupted the next event
+- Date found / by: 2026-12-02, observability reviewer
+- Symptom: after kill -9 mid-write, the restart event was appended to the fragment and both formed one invalid line; the checker and demo rely on restart events.
+- Root cause: append mode without checking that the file ends in a newline.
+- Fix (commit): `NodeLog` starts a new line when the existing file does not end with one.
+- Regression test: tests/regression/test_issue_306_nodelog_partial_last_line.py
+- Status: fixed
+- Lesson: every reader of crash-written files must tolerate a torn tail, and every writer must repair it first.
+
+## ISSUE-307: a reply without `type` never reached the requester
+- Date found / by: 2026-12-02, transport reviewer
+- Symptom: `Reply` wrote `{"ok": true}` but `PeerClient` dropped it as malformed, so `request()` timed out.
+- Root cause: the two ends disagreed on what a valid message is.
+- Fix (commit): `Reply` fills in a default type.
+- Regression test: tests/regression/test_issue_307_reply_without_type.py
+- Status: fixed
+- Lesson: the sender must be at least as strict as the receiver.
+
+## ISSUE-308: percentile off by one rank from float rounding
+- Date found / by: 2026-12-02, metrics reviewer
+- Symptom: `ceil(p / 100.0 * n)` gave rank 8 for p=7, n=100.
+- Root cause: float product just above an integer.
+- Fix (commit): rank computed with exact rational arithmetic.
+- Regression test: tests/regression/test_issue_308_percentile_rank.py
+- Status: fixed
+- Lesson: the p50/p95 numbers in RESULTS.md must be computable exactly.
