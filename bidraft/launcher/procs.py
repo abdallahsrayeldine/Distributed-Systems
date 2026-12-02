@@ -66,7 +66,7 @@ def spawn(spec: ProcessSpec, run_dir: Path) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     out = open(run_dir / ("%s.out" % spec.node_id), "ab")  # noqa: SIM115 (owned by the child)
     kwargs: dict[str, Any] = {}
-    if IS_WINDOWS:
+    if sys.platform == "win32":      # literal check: mypy narrows on it (ISSUE-407)
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True

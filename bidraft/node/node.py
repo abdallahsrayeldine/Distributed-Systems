@@ -30,7 +30,7 @@ from typing import Any
 from bidraft.entries import LogEntry
 from bidraft.faults import FaultLayer
 from bidraft.messages import validate
-from bidraft.metrics.recorders import LatencyRecorder, RateCounter, Stopwatch
+from bidraft.metrics.recorders import FailoverWatch, LatencyRecorder, RateCounter
 from bidraft.naming.client import NameClient
 from bidraft.node.autoscaler import AutoscaleConfig, Autoscaler, edge_number
 from bidraft.node.config import EDGE, VOTER, NodeConfig
@@ -76,11 +76,10 @@ class Node:
         self._last_now = 0
         self._tasks: list[asyncio.Task[None]] = []
         self._replay_until = 0
-        self._had_leader = False
         self.bid_latency = LatencyRecorder(window=2000)
         self.bid_rate = RateCounter(window_ms=5000)
         self.commit_rate = RateCounter(window_ms=5000)
-        self.failover = Stopwatch()
+        self.failover = FailoverWatch()
         self.bids_total = 0
         self._applied_hash = hashlib.sha256(b"bidraft").hexdigest()   # see _apply
         self.autoscale_cfg = AutoscaleConfig.from_dict(cfg.autoscale)
@@ -443,13 +442,8 @@ class Node:
         """Measure failover: time from losing sight of a leader to knowing a new one."""
         assert self.raft is not None
         leader = self.raft.leader_id
-        if leader is None:
-            if self._had_leader:
-                self.failover.start()
-            return
-        self._had_leader = True
-        if self.failover.running:
-            ms = self.failover.stop()
+        ms = self.failover.observe(leader)
+        if ms is not None:
             self._emit("failover", ms=ms, leader=leader)
 
     async def _refresh_loop(self) -> None:

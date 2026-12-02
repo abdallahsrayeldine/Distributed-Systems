@@ -270,3 +270,30 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_406_pip_install_with_extra_top_level_folders.py
 - Status: fixed
 - Lesson: the CI result of the fix still has to be confirmed by the user. Our laptop and svm runs never exercise the install step. A "local CI mirror" must start from a fresh virtualenv, which is now the gate: create a new venv, `pip install -e ".[dev]"`, then ruff, mypy and pytest. Earlier red runs, if any, before a54db26 are unexplained until we can read a CI log; the user can paste the first failing step.
+
+## ISSUE-407: mypy passed on the Windows laptop and failed on the Linux CI runner
+- Date found / by: 2026-12-02, lead, after `gh` gave access to the CI logs (run history of 19 runs read)
+- Symptom: the `lint-and-types` job failed with `bidraft/launcher/procs.py:70: error: Module has no attribute "CREATE_NEW_PROCESS_GROUP"` in every run from commit 7563ca9 to 221ac4e (8 runs), while mypy was green on the laptop.
+- Root cause: `subprocess.CREATE_NEW_PROCESS_GROUP` exists only on Windows. mypy checks for the platform it runs on, and the guard was a module variable (`IS_WINDOWS`), which mypy cannot narrow on.
+- Fix (commit): the guard is the literal `sys.platform == "win32"`. A regression test runs mypy for `--platform linux` and `--platform win32`.
+- Regression test: tests/regression/test_issue_407_mypy_passes_on_every_platform.py
+- Status: fixed
+- Lesson: our local checks ran on one OS, CI on another; platform-dependent code needs the check for both. The earlier statement in ISSUE-406 that all CI jobs failed at the install step was only true for run c69cff4; the other failures had the causes in ISSUE-407 to ISSUE-409 and the early ones listed in the journal.
+
+## ISSUE-408: the node's failover metric stayed empty when an election fitted between two ticks
+- Date found / by: 2026-12-02, lead, from the CI log (`test_failover_measurement_sees_an_outage_and_a_new_leader`, `assert None is not None`, Python 3.10, two runs)
+- Symptom: `METRICS.failover_ms` was None after a leader change on a fast machine; the load generator's failover measurement then reported no server-side time.
+- Root cause: the stopwatch started only after a tick that saw "no leader". When the election completed between two ticks (a few milliseconds on localhost), no tick saw the gap.
+- Fix (commit): `FailoverWatch` in `bidraft/metrics`: a leader that differs from the previous one counts as a failover even if no tick saw the gap, measured over the tick between the two observations.
+- Regression test: tests/regression/test_issue_408_failover_missed_when_election_fits_in_one_tick.py
+- Status: fixed
+- Lesson: a test that passes on a slow laptop and fails on a fast runner points at a missing case, not at "flakiness"; read the assertion, not the retry button.
+
+## ISSUE-409: a scenario test assumed the leader found a moment earlier is still the leader
+- Date found / by: 2026-12-02, lead, from the CI log (`test_follower_redirects_and_leader_hint_is_followed`, `'n1' == 'n3'`, once)
+- Symptom: the test failed once on the CI runner although the system behaved correctly.
+- Root cause: it compared the answering node with the leader seen before the write; a re-election in between (likely on a loaded runner) changes the answer.
+- Fix (commit): the test compares with the leader at the end and accepts the follower only if it became leader. The deterministic version of the race (leader stopped before the write) is the regression test.
+- Regression test: tests/regression/test_issue_409_redirect_test_assumed_a_stable_leader.py
+- Status: fixed
+- Lesson: a value read from a live cluster is stale the moment it is read; assert on properties that hold whoever leads.

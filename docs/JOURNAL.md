@@ -184,3 +184,12 @@ and the multiprocess job (which needs the package installed because it starts `p
 All passed. A fresh virtualenv with `pip install -e ".[dev]"`, the first step of every job, failed:
 setuptools could not choose between `bidraft` and `results/`. Fixed in pyproject; the gate now
 starts from a fresh venv.
+
+## 2026-12-02: CI history became readable (GitHub CLI)
+The user logged in to `gh` through the browser device flow (the token stays in gh's keyring; nothing
+is written to the repo). The history shows 19 runs: green up to e329421, then red from 34f80f4. Causes, in order:
+an unsorted import and `bidraft.entries` missing from the first push of the core (34f80f4);
+mypy on Linux (ISSUE-407, 8 runs); a flaky test and the failover metric on Python 3.10 (ISSUE-408,
+409 and ISSUE-501's test, which depended on who the leader was); and the install failure (ISSUE-406)
+in c69cff4. ISSUE-406 was therefore real but not the only cause, and my first answer to the user
+("found a likely cause") was incomplete. Lesson recorded in ISSUE-407: read the CI log first.
