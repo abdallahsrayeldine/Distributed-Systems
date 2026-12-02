@@ -216,3 +216,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_501_outbound_faults_not_applied.py
 - Status: fixed
 - Lesson: objects that must share one piece of state should be handed the same instance at construction; assert identity (`client._faults is node.faults`) as well as behaviour.
+
+## ISSUE-402: throughput fell when going from one to two concurrent writers (resent entries)
+- Date found / by: 2026-12-02, load sweep on the svm machines (1 worker 105 bids/s, p50 7 ms; 2 workers 48 bids/s, p50 38 ms; latency grew linearly with workers)
+- Symptom: the more concurrent writers, the lower the throughput per writer and the higher the latency, far beyond what the disks and network explain.
+- Root cause: `_send_append` always started at `next_index = match_index + 1`. While replies were pending, each new proposal resent every unacknowledged entry and each reply triggered another resend: about five AppendEntries per proposal locally and a quadratic number of entry copies under concurrency.
+- Fix (commit): pipelining, the plan's P2 item. The leader advances `next_index` when it sends; a success reply never moves it back and only streams when unsent entries remain; a rejection still rewinds to the follower's `conflict_index`, which repairs lost messages. The Raft fuzz and partition scenarios pass unchanged.
+- Regression test: tests/regression/test_issue_402_pipelined_replication.py
+- Status: fixed
+- Lesson: measure before declaring a design done; the correctness tests were green while the sweep showed a performance defect.

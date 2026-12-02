@@ -525,6 +525,11 @@ class RaftNode:
                    self._log.entries_from(nxt, self.config.max_entries_per_append)]
         self._last_sent[peer] = now_ms
         self.stats["appends_sent"] += 1
+        if entries:
+            # Pipelining: assume delivery and move on, so the next proposal sends only what is new
+            # instead of every unacknowledged entry again (ISSUE-402). A lost message makes the
+            # follower reject, and the rejection path below rewinds to its `conflict_index`.
+            self._next_index[peer] = nxt + len(entries)
         self._send(peer, rpc.append_entries(
             self.node_id, self._new_req_id(), self.term, prev, prev_term, entries,
             self.commit_index, now_ms))
@@ -545,10 +550,10 @@ class RaftNode:
             match = min(int(msg["match_index"]), self.last_index)
             if match >= self._match_index[src]:
                 self._match_index[src] = match
-                self._next_index[src] = match + 1
+                self._next_index[src] = max(self._next_index[src], match + 1)
             self._advance_commit(now_ms)
-            if self._match_index[src] < self.last_index:
-                self._send_append(src, now_ms)  # keep streaming until the peer is caught up
+            if self._next_index[src] <= self.last_index:
+                self._send_append(src, now_ms)  # entries not sent yet: keep streaming
             return
         # Rejected: jump back using conflict_index (never below what is known to match).
         old = self._next_index[src]
@@ -561,7 +566,7 @@ class RaftNode:
             # restores match_index. Voters keep the floor: a voter losing its log is outside the
             # Raft model.
             self._match_index[src] = hint - 1
-        new =max(self._match_index[src] + 1, min(old, hint))
+        new = max(self._match_index[src] + 1, min(old, hint))
         self._next_index[src] = new
         if new != old:
             self._send_append(src, now_ms)
