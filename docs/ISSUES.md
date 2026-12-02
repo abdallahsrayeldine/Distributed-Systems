@@ -252,3 +252,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_404_feed_replay_longer_than_queue.py
 - Status: fixed
 - Lesson: every bounded buffer needs a test with more input than it holds; a "dead" subscriber must be visible (closed or counted), never a silent state.
+
+## ISSUE-405: STATUS stalled the node for over a second and made the leader change every few seconds
+- Date found / by: 2026-12-02, lead, failover measurement on the svm machines ("no ready leader found"; terms rose by 1-2 every few seconds on an idle cluster, two nodes reported LEADER at once; `status` took 21 s for three nodes)
+- Symptom: after the load tests (29 000 bids in the log) every STATUS call, which the CLI, the dashboard (it polls) and the measurement tools all make, made the cluster elect a new leader.
+- Root cause: `Node.status()` reported `state.digest()`, the SHA-256 of the canonical JSON of the whole state, computed synchronously on the event loop. It cost 1.1 s with 29 000 bids on the svm CPU, longer than the 0.5-1 s election timeout, so followers timed out while the leader was hashing and the leader missed its own heartbeats. It grew with the history, so tests with small states never saw it.
+- Fix (commit): STATUS `digest` is now a running SHA-256 chain over the applied entries (O(1) per entry, rebuilt identically when a node replays its log after a restart); two nodes with equal `(applied, digest)` applied the same entries in the same order. The full-state digest remains available on request (`QUERY digest`) for the checker and tests.
+- Regression test: tests/regression/test_issue_405_status_must_not_hash_the_whole_state.py
+- Status: fixed
+- Lesson: any request handler that is O(state) blocks Raft's timers; check every handler against a large state, and run the idle cluster for a minute after a load test to see whether it stays stable. Open follow-up: `QUERY auctions` returns every bid of every auction (3 MB at this size); paginate or summarise before the dashboard polls it against a long-running cluster.

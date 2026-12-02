@@ -170,3 +170,9 @@ on a cluster that had already committed tens of thousands of bids: the replay fo
 overflowed the per-watcher queue and the watcher was silently discarded. Fixed in the feed (lazy
 replay) and in the load generator (watchers start from "now"). Results of the earlier zero-event
 run were discarded (rows removed from `results/raw/fanout.jsonl`).
+
+## 2026-12-02: ISSUE-405, an idle cluster that kept changing leader
+The failover measurement could not find a ready leader. The cluster was idle yet its term rose every
+few seconds and two nodes claimed leadership. Polling STATUS made it worse, and `status` took 21 s.
+Profiling the real log on svm-11 showed `digest()` at 1.1 s for 29 000 bids: STATUS blocked the loop
+longer than the election timeout. STATUS now reports a running hash; details in ISSUES.md.

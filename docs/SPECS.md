@@ -59,6 +59,7 @@ Values marked *tunable* live in config, never in code.
 | Autoscaler | leader starts an edge node after load stays high 20 s, stops one when low | Plan 5.5 |
 | Autoscaler defaults | high 50 (watchers + writes in flight on the busiest voter), low 5, sustain 20 s, cooldown 20 s, at most 3 edges, edge `eN` on port base+N, newest edge stopped first | D30 |
 | Load report | carried in APPEND_REPLY | Plan 7 |
+| STATUS `digest` | running SHA-256 chain over the applied entries (not a hash of the whole state, which cost 1.1 s at 29 000 bids); `QUERY digest` gives the full-state digest | ISSUE-405 |
 | Node feed buffer | every applied event is kept in memory for `since` replay (never trimmed, fine for a demo run); replay is read lazily by each watcher's sender task, live events wait in a 10 000-message queue per watcher and a watcher that overflows it is dropped and resumes with `since` | ISSUE-404 |
 
 ## Safety invariants (checked by `checker`)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import random
@@ -81,6 +82,7 @@ class Node:
         self.commit_rate = RateCounter(window_ms=5000)
         self.failover = Stopwatch()
         self.bids_total = 0
+        self._applied_hash = hashlib.sha256(b"bidraft").hexdigest()   # see _apply
         self.autoscale_cfg = AutoscaleConfig.from_dict(cfg.autoscale)
         self.autoscaler = Autoscaler(self.autoscale_cfg)
         self.launcher_client: PeerClient | None = None
@@ -331,6 +333,11 @@ class Node:
     def _apply(self, entry: LogEntry) -> Result:
         """Apply one committed entry to the state machine and log it for the checker."""
         result = self.state.apply(entry)
+        # Running hash of the applied entries: STATUS reports it as `digest`. Hashing the whole
+        # state per STATUS stalled the event loop for over a second (ISSUE-405); equal
+        # (applied, hash) on two nodes means the same entries in the same order: the same state.
+        line = json.dumps(entry.to_dict(), sort_keys=True, separators=(",", ":"))
+        self._applied_hash = hashlib.sha256((self._applied_hash + line).encode()).hexdigest()
         self._emit("commit", index=entry.index, entry_term=entry.term, etype=entry.type,
                    req_id=entry.req_id, ok=result.ok, code=result.code)
         return result
@@ -552,7 +559,7 @@ class Node:
                           "learner": v["learner"]} for p, v in s["peers"].items()},
             "uptime_s": round(time.monotonic() - self.started_at, 1),
             "name_server": self.ns_state, "faults": self.faults.describe(),
-            "watchers": self.feed.count, "digest": self.state.digest(),
+            "watchers": self.feed.count, "digest": self._applied_hash,
             "raft_stats": s["stats"], "gateway_stats": dict(self.gateway.stats),
             "address": {"host": self.cfg.host, "port": self.port},
             "autoscale": {"enabled": self.autoscale_cfg.enabled, "recent": list(self.scale_log)},
