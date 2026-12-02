@@ -53,6 +53,13 @@ def test_edges_are_placed_round_robin_and_the_cluster_file_matches() -> None:
     json.dumps(cluster)                                   # serialisable
 
 
+def test_remote_cluster_file_has_no_tunnel_addresses() -> None:
+    remote = DeployPlan().cluster_json(tunnels=False)
+    assert all("local" not in e for e in remote["nodes"].values())
+    assert "local" not in remote["name_server"]
+    assert Cluster(remote["nodes"]).resolve("n2") == ("128.214.9.25", 47001)
+
+
 def test_launcher_config_starts_the_voter_and_only_svm11_runs_the_name_server() -> None:
     plan = DeployPlan()
     first, second = plan.launcher_config(plan.machines[0]), plan.launcher_config(plan.machines[1])

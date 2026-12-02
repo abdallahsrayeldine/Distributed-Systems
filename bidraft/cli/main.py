@@ -216,6 +216,8 @@ async def show_status(client: UserClient, cluster: Cluster, args: argparse.Names
         try:
             reply = await client.read("STATUS", node=node_id)
         except ConnectionError:
+            if cluster.nodes[node_id].get("edge"):
+                continue         # optional edge nodes (autoscaled) are simply not running
             print("%-6s %s" % (node_id, paint("DOWN", "red")))
             exit_code = 1
             continue

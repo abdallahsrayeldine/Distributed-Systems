@@ -119,28 +119,30 @@ class DeployPlan:
             "%s.json" % machine.node_id: self.node_config(machine),
             "edge-template.json": self.edge_template(machine),
             "launcher.json": self.launcher_config(machine),
+            "cluster-remote.json": self.cluster_json(tunnels=False),
         }
 
     # ------------------------------------------------------------------ laptop side
 
-    def cluster_json(self) -> dict[str, Any]:
-        """`cluster.json` for the CLI, dashboard and load generator on the laptop (via tunnels)."""
-        nodes: dict[str, Any] = {}
-        for m in self.machines:
-            nodes[m.node_id] = {"host": m.host, "port": NODE_PORT,
-                                "local": "127.0.0.1:%d" % self.local_port(m, NODE_PORT)}
+    def cluster_json(self, tunnels: bool = True) -> dict[str, Any]:
+        """`cluster.json` for the CLI, dashboard and load generator.
+
+        With `tunnels` (the laptop) every entry also carries its local tunnel address; without
+        (a client running on an svm machine) the real addresses are used.
+        """
+        def entry(m: Machine, port: int, **extra: Any) -> dict[str, Any]:
+            out: dict[str, Any] = {"host": m.host, "port": port, **extra}
+            if tunnels:
+                out["local"] = "127.0.0.1:%d" % self.local_port(m, port)
+            return out
+
+        nodes: dict[str, Any] = {m.node_id: entry(m, NODE_PORT) for m in self.machines}
         for n in range(1, MAX_EDGES + 1):
-            m = self.edge_machine(n)
-            nodes["e%d" % n] = {"host": m.host, "port": self.edge_port(n), "edge": True,
-                                "local": "127.0.0.1:%d" % self.local_port(m, self.edge_port(n))}
-        ns = self.ns_machine
+            nodes["e%d" % n] = entry(self.edge_machine(n), self.edge_port(n), edge=True)
         return {
             "nodes": nodes,
-            "name_server": {"host": ns.host, "port": NS_PORT,
-                            "local": "127.0.0.1:%d" % self.local_port(ns, NS_PORT)},
-            "launchers": {m.alias: {"host": m.host, "port": LAUNCHER_PORT,
-                                    "local": "127.0.0.1:%d" % self.local_port(m, LAUNCHER_PORT)}
-                          for m in self.machines},
+            "name_server": entry(self.ns_machine, NS_PORT),
+            "launchers": {m.alias: entry(m, LAUNCHER_PORT) for m in self.machines},
         }
 
     def tunnel_forwards(self, machine: Machine) -> list[tuple[int, int]]:
