@@ -324,3 +324,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_412_saved_voter_set_must_match_expected_voters.py
 - Status: fixed
 - Lesson: a cache that replaces an authority must be checked against the configuration it was taken under. Changing the voter count still means a fresh deployment (data directories of the old size are wiped by `deploy.py clean`), not a live reconfiguration (that is the P2 item).
+
+## ISSUE-413: lint failed in CI only, because import sorting depended on a local folder
+- Date found / by: 2026-12-02, lead, from the CI log of the `feat/demo` branch (`lint-and-types`: I001 in `tools/demo.py`)
+- Symptom: ruff was clean locally and failed on the Linux runner on the same file.
+- Root cause: `from deploy import collect_data` made ruff guess whether `deploy` is first- or third-party; the generated (git-ignored) `deploy/` folder exists on the laptop but not on the runner, so the guess, and the required sort order, differed.
+- Fix (commit): `from tools.deploy import collect_data` and no extra `sys.path` entry.
+- Regression test: tests/regression/test_issue_413_lint_must_not_depend_on_local_folders.py
+- Status: fixed
+- Lesson: results that depend on untracked local files are not reproducible; the fresh-clone gate (ci-gate-fresh-venv) should also run from a fresh checkout, not only a fresh venv.

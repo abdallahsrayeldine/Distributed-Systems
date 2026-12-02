@@ -17,7 +17,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
 
 from bidraft.checker.checks import check  # noqa: E402
 from bidraft.checker.loader import load_run  # noqa: E402
@@ -26,7 +25,7 @@ from bidraft.demo import DemoEnv, run_steps  # noqa: E402
 from bidraft.demo.ops import LauncherOps  # noqa: E402
 from bidraft.deploy import DeployPlan  # noqa: E402
 from bidraft.state_machine import AuctionState  # noqa: E402
-from deploy import collect_data  # noqa: E402
+from tools.deploy import collect_data  # noqa: E402
 
 
 async def checker_over_ssh(plan: DeployPlan) -> str:
