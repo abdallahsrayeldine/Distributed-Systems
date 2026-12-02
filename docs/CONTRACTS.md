@@ -127,6 +127,9 @@ Money is conserved: SETTLE only moves credits between two accounts; only DEPOSIT
 ### 3.6 Public auction view (`get_auction`)
 `{"id","seller","item","start_price","increment","status","price","leader","deadline","bids":[{"index","user","kind","value","ts","price_after"}],"outcome"}` where `status` is one of `open`, `closed`, `settled`, `unsold`.
 
+Proxy maximums are secret: in `bids[]` and in the `BID` event, `value` is `null` for `kind == "MAX_BID"`
+(ISSUE-103). Manual `BID` amounts stay public.
+
 ### 3.7 Feed events (in `Result.events`, one dict each, always with `"index"` = entry index)
 `AUCTION_CREATED`, `BID` (`auction_id,user,kind,value,price,leader`), `EXTENDED` (`auction_id,deadline`),
 `CLOSED`, `SETTLED` (`winner,price`), `UNSOLD`, `DEPOSIT` (`user,balance`).

@@ -164,7 +164,8 @@ def test_bid_history_records_kind_value_ts_and_price_after():
     h.bid("bob", 12, ts=h.ts + 5)
     bids = h.auction()["bids"]
     assert [(b["user"], b["kind"], b["value"], b["price_after"]) for b in bids] == [
-        ("alice", "MAX_BID", 40, 10), ("bob", "BID", 12, 13)]
+        ("alice", "MAX_BID", None, 10),   # the maximum is secret (ISSUE-103)
+        ("bob", "BID", 12, 13)]
     assert all(set(b) == {"index", "user", "kind", "value", "ts", "price_after"} for b in bids)
 
 

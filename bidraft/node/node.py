@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
+import os
 import random
 import signal
 import time
@@ -27,8 +30,9 @@ from typing import Any
 from bidraft.entries import LogEntry
 from bidraft.faults import FaultLayer
 from bidraft.messages import validate
-from bidraft.metrics.recorders import LatencyRecorder, RateCounter, Stopwatch
+from bidraft.metrics.recorders import FailoverWatch, LatencyRecorder, RateCounter
 from bidraft.naming.client import NameClient
+from bidraft.node.autoscaler import AutoscaleConfig, Autoscaler, edge_number
 from bidraft.node.config import EDGE, VOTER, NodeConfig
 from bidraft.node.duties import LeaderDuties
 from bidraft.node.feed import Feed
@@ -41,6 +45,7 @@ from bidraft.transport.client import PeerClient
 from bidraft.transport.server import MessageServer, Reply
 
 DUTY_PERIOD_MS = 50
+AUTOSCALE_PERIOD_MS = 1000
 REFRESH_PERIOD_S = 1.0
 MAX_LOG_TAIL = 500
 
@@ -71,12 +76,18 @@ class Node:
         self._last_now = 0
         self._tasks: list[asyncio.Task[None]] = []
         self._replay_until = 0
-        self._had_leader = False
         self.bid_latency = LatencyRecorder(window=2000)
         self.bid_rate = RateCounter(window_ms=5000)
         self.commit_rate = RateCounter(window_ms=5000)
-        self.failover = Stopwatch()
+        self.failover = FailoverWatch()
         self.bids_total = 0
+        self._applied_hash = hashlib.sha256(b"bidraft").hexdigest()   # see _apply
+        self.autoscale_cfg = AutoscaleConfig.from_dict(cfg.autoscale)
+        self.autoscaler = Autoscaler(self.autoscale_cfg)
+        self.launcher_client: PeerClient | None = None
+        self.scale_log: list[dict[str, Any]] = []   # recent autoscaler actions (STATUS)
+        self._edge_launcher: dict[str, int] = {}
+        self._starting: set[str] = set()
 
     # ------------------------------------------------------------------ helpers
 
@@ -126,8 +137,9 @@ class Node:
         data = Path(cfg.data_dir)
         data.mkdir(parents=True, exist_ok=True)
         self.log = NodeLog(data / "events.jsonl", cfg.id, self._context)
-        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log)
+        # The same layer must feed the client (outgoing) and the server (incoming): ISSUE-501.
         self.faults = FaultLayer(cfg.id, self.log.log)
+        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log)
         self.server = MessageServer(cfg.bind_host, cfg.port, self._handle, faults=self.faults,
                                     logger=self.log.log, concurrent_async=True)
         await self.server.start()
@@ -137,6 +149,13 @@ class Node:
         self._emit("node_start", port=self.port, node_role=cfg.role, data_dir=str(data))
         voters = await self._bootstrap()
         self._start_raft(voters, FileStorage(data))
+        if self.autoscale_cfg.enabled and not cfg.is_edge:
+            launchers = self.autoscale_cfg.launchers
+            def launcher_addr(dst: str) -> tuple[str, int]:
+                entry = launchers[int(dst[1:])]
+                return str(entry["host"]), int(entry["port"])
+
+            self.launcher_client = PeerClient(launcher_addr, cfg.id, None, logger=self.log.log)
         self._tasks.append(asyncio.ensure_future(self._tick_loop()))
         if cfg.name_server is not None:
             self._tasks.append(asyncio.ensure_future(self._refresh_loop()))
@@ -156,6 +175,8 @@ class Node:
             await self.client.close()
         if self.ns is not None:
             await self.ns.close()
+        if self.launcher_client is not None:
+            await self.launcher_client.close()
         if self.log is not None:
             self._emit("node_stop")
             self.log.close()
@@ -181,26 +202,15 @@ class Node:
     # ------------------------------------------------------------------ bootstrap
 
     async def _bootstrap(self) -> list[str]:
-        """Find the voter set: from the name server (plan Section 4) or the static peer list."""
+        """Find the voter set: from the name server (plan Section 4) or the static peer list.
+
+        A node that has joined before keeps the voter set in `bootstrap.json`; if the name server
+        does not answer within `bootstrap_wait_s` it starts from that (ISSUE-401). A node that has
+        never joined cannot know its peers and waits for the name server.
+        """
         cfg = self.cfg
         if cfg.name_server is not None:
-            ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
-                            faults=None, logger=self.log.log if self.log else None)
-            self.ns = ns
-            while True:
-                try:
-                    if await ns.register(cfg.id, cfg.role, cfg.host, self.port):
-                        break
-                except (asyncio.TimeoutError, ConnectionError):
-                    pass
-                await asyncio.sleep(0.25)
-            self.registered = True
-            self.ns_state = "ok"
-            records = await ns.wait_for_voters(cfg.expected_voters)
-            self._learn(records)
-            self._tasks.append(asyncio.ensure_future(ns.keep_alive(
-                cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
-            voters = sorted(r["node_id"] for r in records)[:cfg.expected_voters]
+            voters = await self._bootstrap_from_name_server()
         else:
             for pid, p in cfg.peers.items():
                 if pid != cfg.id:
@@ -211,6 +221,75 @@ class Node:
             raise RuntimeError("%s is not among the first %d voters %s" % (
                 cfg.id, cfg.expected_voters, voters))
         return voters
+
+    async def _bootstrap_from_name_server(self) -> list[str]:
+        """Register, wait for the voters, remember them; fall back to the saved set if known."""
+        cfg = self.cfg
+        assert cfg.name_server is not None
+        ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
+                        faults=None, logger=self.log.log if self.log else None)
+        self.ns = ns
+        saved = self._load_bootstrap()
+        # Heartbeats run for the whole life of the node: they also register us later if the name
+        # server was down at start-up.
+        self._tasks.append(asyncio.ensure_future(ns.keep_alive(
+            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
+
+        async def join() -> list[dict[str, Any]]:
+            while not await self._try_register(ns):
+                await asyncio.sleep(0.25)
+            return await ns.wait_for_voters(cfg.expected_voters)
+
+        try:
+            if saved is None:
+                records = await join()
+            else:
+                records = await asyncio.wait_for(join(), cfg.bootstrap_wait_s)
+        except asyncio.TimeoutError:
+            assert saved is not None
+            self._emit("bootstrap_from_saved", voters=saved["voters"])
+            for pid, addr in saved["addrs"].items():
+                self.addrs.setdefault(pid, (str(addr[0]), int(addr[1])))
+            self.roles.update(saved["roles"])
+            self.registered = True   # the name server is optional once the voters are known
+            return list(saved["voters"])
+        self.registered = True
+        self.ns_state = "ok"
+        self._learn(records)
+        voters = sorted(r["node_id"] for r in records)[:cfg.expected_voters]
+        self._save_bootstrap(voters)
+        return voters
+
+    async def _try_register(self, ns: NameClient) -> bool:
+        """One registration attempt; False when the name server cannot be reached."""
+        try:
+            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port)
+        except (asyncio.TimeoutError, ConnectionError):
+            return False
+
+    def _bootstrap_path(self) -> Path:
+        """Where the voter set is remembered."""
+        return Path(self.cfg.data_dir) / "bootstrap.json"
+
+    def _load_bootstrap(self) -> dict[str, Any] | None:
+        """The saved voter set, or None if this node never joined (or the file is unreadable)."""
+        try:
+            raw = json.loads(self._bootstrap_path().read_text(encoding="utf-8"))
+            if isinstance(raw["voters"], list) and isinstance(raw["addrs"], dict):
+                return dict(raw)
+        except (OSError, ValueError, KeyError):
+            pass
+        return None
+
+    def _save_bootstrap(self, voters: list[str]) -> None:
+        """Remember the voter set and the peers' addresses (atomic write)."""
+        data = {"voters": voters,
+                "addrs": {i: list(a) for i, a in self.addrs.items() if i != self.cfg.id},
+                "roles": dict(self.roles)}
+        path = self._bootstrap_path()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
 
     def _start_raft(self, voters: list[str], storage: FileStorage) -> None:
         """Create Raft, the gateway and the leader duties, and start Raft."""
@@ -253,6 +332,11 @@ class Node:
     def _apply(self, entry: LogEntry) -> Result:
         """Apply one committed entry to the state machine and log it for the checker."""
         result = self.state.apply(entry)
+        # Running hash of the applied entries: STATUS reports it as `digest`. Hashing the whole
+        # state per STATUS stalled the event loop for over a second (ISSUE-405); equal
+        # (applied, hash) on two nodes means the same entries in the same order: the same state.
+        line = json.dumps(entry.to_dict(), sort_keys=True, separators=(",", ":"))
+        self._applied_hash = hashlib.sha256((self._applied_hash + line).encode()).hexdigest()
         self._emit("commit", index=entry.index, entry_term=entry.term, etype=entry.type,
                    req_id=entry.req_id, ok=result.ok, code=result.code)
         return result
@@ -283,6 +367,7 @@ class Node:
         assert self.raft is not None and self.duties is not None
         period = self.cfg.tick_ms / 1000
         next_duty = 0
+        next_scale = 0
         while not self.stop_event.is_set():
             try:
                 now = self.now()
@@ -293,21 +378,72 @@ class Node:
                     self.duties.step()
                     self._sync_learners()
                     self.feed.reap()
+                if now >= next_scale:
+                    next_scale = now + AUTOSCALE_PERIOD_MS
+                    self._autoscale_step(now)
             except Exception as exc:  # a bug in one tick must not stop the node
                 self._emit("tick_error", error=repr(exc))
             await asyncio.sleep(period)
+
+    def _autoscale_step(self, now: int) -> None:
+        """Leader only: feed the loads to the autoscaler and carry out its decision."""
+        raft, gw = self.raft, self.gateway
+        if not self.autoscale_cfg.enabled or raft is None or gw is None:
+            return
+        if raft.role is not Role.LEADER or not gw.ready():
+            self.autoscaler.reset()
+            return
+        voter_loads = {self.cfg.id: self.load()}
+        voter_loads.update({p: raft.peer_load.get(p, 0.0) for p in raft.voters
+                            if p != self.cfg.id})
+        edge_loads = {e: raft.peer_load.get(e, 0.0) for e in raft.learners}
+        action = self.autoscaler.decide(voter_loads, edge_loads, now)
+        if action is not None:
+            self._tasks.append(asyncio.ensure_future(self._scale(action[0], action[1])))
+
+    async def _scale(self, kind: str, edge_id: str | None) -> None:
+        """Ask a launcher to start a new edge node or stop an existing one."""
+        assert self.raft is not None and self.launcher_client is not None
+        launchers = self.autoscale_cfg.launchers
+        try:
+            if kind == "start":
+                existing = list(self.raft.learners) + sorted(self._starting)
+                edge_id = self.autoscaler.next_edge_id(existing)
+                idx = (edge_number(edge_id) - 1) % len(launchers)   # eN lives on machine N-1
+                self._edge_launcher[edge_id] = idx
+                port = self.autoscale_cfg.edge_port_base + edge_number(edge_id)
+                self._starting.add(edge_id)
+                msg = {"type": "START_EDGE", "node_id": edge_id, "port": port}
+            else:
+                assert edge_id is not None
+                idx = self._edge_launcher.get(edge_id, self._launcher_for(edge_id))
+                msg = {"type": "STOP_EDGE", "node_id": edge_id}
+            msg.update({"from": self.cfg.id, "req_id": "%s-scale-%d" % (self.cfg.id, self.now())})
+            reply = await self.launcher_client.request("L%d" % idx, msg, 15.0)
+            ok = bool(reply.get("ok"))
+        except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:
+            ok = False
+            self._emit("autoscale_error", action=kind, edge=edge_id, error=repr(exc))
+        entry = {"ts": self.now(), "action": kind, "edge": edge_id, "ok": ok}
+        self.scale_log = (self.scale_log + [entry])[-10:]
+        self._emit("autoscale", **{("scale_" + k): v for k, v in entry.items()})
+        if edge_id is not None and kind == "start":
+            self._starting.discard(edge_id)
+
+    def _launcher_for(self, edge_id: str) -> int:
+        """Index of the launcher on the machine that hosts `edge_id` (first one if unknown)."""
+        addr = self.addrs.get(edge_id)
+        for i, ln in enumerate(self.autoscale_cfg.launchers):
+            if addr is not None and ln.get("host") == addr[0]:
+                return i
+        return 0
 
     def _watch_leader(self) -> None:
         """Measure failover: time from losing sight of a leader to knowing a new one."""
         assert self.raft is not None
         leader = self.raft.leader_id
-        if leader is None:
-            if self._had_leader:
-                self.failover.start()
-            return
-        self._had_leader = True
-        if self.failover.running:
-            ms = self.failover.stop()
+        ms = self.failover.observe(leader)
+        if ms is not None:
             self._emit("failover", ms=ms, leader=leader)
 
     async def _refresh_loop(self) -> None:
@@ -417,9 +553,10 @@ class Node:
                           "learner": v["learner"]} for p, v in s["peers"].items()},
             "uptime_s": round(time.monotonic() - self.started_at, 1),
             "name_server": self.ns_state, "faults": self.faults.describe(),
-            "watchers": self.feed.count, "digest": self.state.digest(),
+            "watchers": self.feed.count, "digest": self._applied_hash,
             "raft_stats": s["stats"], "gateway_stats": dict(self.gateway.stats),
             "address": {"host": self.cfg.host, "port": self.port},
+            "autoscale": {"enabled": self.autoscale_cfg.enabled, "recent": list(self.scale_log)},
         }
 
     def metrics(self) -> dict[str, Any]:

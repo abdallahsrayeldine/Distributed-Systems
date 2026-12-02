@@ -1,0 +1,5 @@
+{"measured_at": "2026-12-02T19:47:05", "kind": "failover", "killed": "n2", "new_leader": "n3", "outage_ms": 1162, "server_failover_ms": 11, "probes": 52, "failed_probes": 0}
+{"measured_at": "2026-12-02T19:47:05", "kind": "failover", "killed": "n3", "new_leader": "n2", "outage_ms": 1692, "server_failover_ms": 21, "probes": 53, "failed_probes": 1}
+{"measured_at": "2026-12-02T19:47:05", "kind": "failover", "killed": "n2", "new_leader": "n3", "outage_ms": 1160, "server_failover_ms": 10, "probes": 54, "failed_probes": 0}
+{"measured_at": "2026-12-02T19:47:05", "kind": "failover", "killed": "n3", "new_leader": "n2", "outage_ms": 1695, "server_failover_ms": 21, "probes": 54, "failed_probes": 1}
+{"measured_at": "2026-12-02T19:47:05", "kind": "failover", "killed": "n2", "new_leader": "n1", "outage_ms": 1662, "server_failover_ms": 23, "probes": 54, "failed_probes": 1}

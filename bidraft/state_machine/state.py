@@ -216,7 +216,7 @@ class AuctionState:
                 auction_id=auction_id,
                 user=user,
                 kind=kind,
-                value=value,
+                value=None if kind == KIND_MAX_BID else value,   # proxy maximum is secret
                 price=auction.price,
                 leader=auction.leader,
             )

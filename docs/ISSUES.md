@@ -162,3 +162,138 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_308_percentile_rank.py
 - Status: fixed
 - Lesson: the p50/p95 numbers in RESULTS.md must be computable exactly.
+
+## ISSUE-401: a node restarted while the name server is down never started
+- Date found / by: 2026-12-02, multiprocess test (kill the name server, kill the leader, restart the leader)
+- Symptom: the restarted node waited for the name server for ever and never rejoined, so the "name server stopped" and "leader killed" demo steps could not be combined.
+- Root cause: start-up always took the voter list from the name server; nothing was remembered from the previous run.
+- Fix (commit): after a successful join the node saves the voter set and addresses in `<data_dir>/bootstrap.json`; on a restart it waits `bootstrap_wait_s` (3 s) for the name server and then uses the saved set. A node that never joined still waits, because it cannot know its peers. Heartbeats to the name server run for the whole life of the node, so it registers when the name server returns.
+- Regression test: tests/regression/test_issue_401_restart_with_name_server_down.py
+- Status: fixed
+- Lesson: test failure combinations, not single failures; each demo step passing alone proves little.
+
+## ISSUE-201: a pending pre-vote round survived contact with a live leader
+- Date found / by: 2026-12-02, Raft reviewer
+- Symptom: a follower that had sent pre-vote probes and then accepted APPEND_ENTRIES from a live leader kept `_prevoting`; a late grant started a real election, the term rose and the live leader stepped down (the disruption pre-vote, D26, exists to prevent).
+- Root cause: `_prevoting` was only cleared by `_become_follower`, which a follower at the same term never calls.
+- Fix (commit): accepting APPEND_ENTRIES from the leader of our term clears the pre-vote round.
+- Regression test: tests/regression/test_issue_201_prevote_cancelled_by_live_leader.py
+- Status: fixed
+- Lesson: every path that proves a leader is alive must cancel every election-related state.
+
+## ISSUE-202: a learner redeployed with an empty disk was never re-synced
+- Date found / by: 2026-12-02, Raft reviewer
+- Symptom: after an edge node came back with an empty log, the leader kept sending `prev = 21` and the learner kept rejecting; it stayed at index 0 for ever.
+- Root cause: on a rejection the leader floors `next_index` at `match_index + 1`, and `match_index` only rises.
+- Fix (commit): for learners (never counted in a quorum) the leader lowers `match_index` to the conflict hint. Voters keep the floor; a voter that loses its log is outside the Raft model.
+- Regression test: tests/regression/test_issue_202_learner_with_wiped_log_is_resynced.py
+- Status: fixed
+- Lesson: edge nodes are cattle (the autoscaler starts and stops them), so they must recover from any local state.
+
+## ISSUE-203: no test covered ignoring a stale granted vote
+- Date found / by: 2026-12-02, Raft reviewer (mutation: deleting the `term < self.term` guard left all tests green)
+- Symptom: none in the code, which was correct; the guard was unprotected.
+- Root cause: no test fed a candidate a granted VOTE from an older term.
+- Fix (commit): test added; it fails against the mutant.
+- Regression test: tests/regression/test_issue_203_stale_granted_vote_is_ignored.py
+- Status: fixed
+- Lesson: mutate the safety guards of the election code and see whether any test notices.
+
+## ISSUE-103: the maximum of a proxy bid was public
+- Date found / by: 2026-12-02, lead, reading the builder's contract notes before wiring the dashboard
+- Symptom: `get_auction` listed `value` for every bid and the BID event carried it, so a `MAX_BID` of 40 was visible to every watcher and could always be outbid by one, defeating proxy bidding (plan Section 6).
+- Root cause: CONTRACTS 3.6 said "value" for every bid and the builder followed it literally; the secret nature of the maximum was not in the contract.
+- Fix (commit): `Bid.public()` masks `value` for `MAX_BID`; the BID event does the same. The replicated state keeps the real maximum (settlement needs it), so digests and the checker are unaffected. CONTRACTS 3.6 updated; the CLI shows "hidden".
+- Regression test: tests/regression/test_issue_103_proxy_maximum_is_not_public.py
+- Status: fixed
+- Lesson: when a builder reports a literal reading of the contract, ask whether the literal reading is what the product needs.
+
+## ISSUE-501: FAULT rules set over the wire did not affect a node's outgoing traffic
+- Date found / by: 2026-12-02, dashboard build (reviewing how the admin fault buttons reach the nodes)
+- Symptom: after `FAULT drop_to n2` (or `delay_to`, or the outbound half of `partition`) STATUS showed the rule, but the node kept sending to n2 as before; only the inbound half of a partition worked, so the dashboard's fault buttons would have looked right while the network did not change.
+- Root cause: `Node.start` created the `PeerClient` with the fault layer made in `__init__` and then replaced `self.faults` with a second layer for the server and STATUS. FAULT messages changed the second layer, the client kept consulting the first, empty one.
+- Fix (commit): the layer is created first and the same instance is given to the client and the server.
+- Regression test: tests/regression/test_issue_501_outbound_faults_not_applied.py
+- Status: fixed
+- Lesson: objects that must share one piece of state should be handed the same instance at construction; assert identity (`client._faults is node.faults`) as well as behaviour.
+
+## ISSUE-402: throughput fell when going from one to two concurrent writers (resent entries)
+- Date found / by: 2026-12-02, load sweep on the svm machines (1 worker 105 bids/s, p50 7 ms; 2 workers 48 bids/s, p50 38 ms; latency grew linearly with workers)
+- Symptom: the more concurrent writers, the lower the throughput per writer and the higher the latency, far beyond what the disks and network explain.
+- Root cause: `_send_append` always started at `next_index = match_index + 1`. While replies were pending, each new proposal resent every unacknowledged entry and each reply triggered another resend: about five AppendEntries per proposal locally and a quadratic number of entry copies under concurrency.
+- Fix (commit): pipelining, the plan's P2 item. The leader advances `next_index` when it sends; a success reply never moves it back and only streams when unsent entries remain; a rejection still rewinds to the follower's `conflict_index`, which repairs lost messages. The Raft fuzz and partition scenarios pass unchanged.
+- Regression test: tests/regression/test_issue_402_pipelined_replication.py
+- Status: fixed
+- Lesson: measure before declaring a design done; the correctness tests were green while the sweep showed a performance defect.
+
+## ISSUE-403: `ctl start-edge` timed out against a healthy launcher
+- Date found / by: 2026-12-02, lead, running the fan-out measurement on the svm machines
+- Symptom: `ctl --port 47003 start-edge e1 47011` waited 15 s and failed with no reply and no pidfile, while `spawn`, `list` and `kill` worked against the same launcher. Starting an edge in-process (a direct `Launcher.start_edge` call, or a fresh `LauncherServer`) worked, so the server looked guilty for a long time; the launcher log showed nothing because the request never arrived.
+- Root cause: the `start-edge` sub-command's positional `port` (the edge's port) and the global `--port` (the launcher's port) shared the argparse destination `port`. The positional value replaced the global, so ctl connected to 47011, where nothing listens.
+- Fix (commit): the edge's port is stored as `edge_port`; the parser is built by `build_parser()` so tests can inspect it.
+- Regression test: tests/regression/test_issue_403_ctl_start_edge_port_clash.py
+- Status: fixed
+- Lesson: when a call "hangs" on one path only, first check that it reaches the right address before debugging the server; the deployment tests exercised `Launcher` and `LauncherServer` but never the ctl argument parsing.
+
+## ISSUE-502: the browser tests broke every asyncio test that ran after them
+- Date found / by: 2026-12-02, dashboard build (first full-suite run with tests/ui included)
+- Symptom: 123 tests in tests/unit (and later folders) failed with "asyncio.run() cannot be called from a running event loop" in the full run, but passed alone.
+- Root cause: the `browser` fixture of tests/ui was session-scoped, so `sync_playwright()` stayed entered after the ui tests; Playwright's sync API keeps a running event loop on the main thread while it is active.
+- Fix (commit): the fixture is module-scoped, so Playwright is stopped when the ui module ends.
+- Regression test: tests/regression/test_issue_502_ui_browser_fixture_leaks_event_loop.py
+- Status: fixed
+- Lesson: a session fixture that owns an event loop or other thread-global state leaks into unrelated tests; run the whole suite, not only the new folder, before calling a slice done.
+
+## ISSUE-404: a watcher whose replay was longer than its queue received nothing, silently
+- Date found / by: 2026-12-02, lead, fan-out measurement on the svm machines (200 watchers, 0 events delivered, voters only and with edges; a bare probe with `since=0` also got 0 events while bids were committing)
+- Symptom: after a few seconds of load a new `SUBSCRIBE since=0` stayed connected and delivered neither the history nor the live events; the client's reconnect loop kept hitting the same wall.
+- Root cause: `Feed.subscribe` copied every buffered event after `since` into the watcher's bounded queue (10 000). On overflow it marked the watcher dead and returned without registering it and without closing the connection. The scenario tests ran with a short history, so the limit was never reached.
+- Fix (commit): the replay is read lazily from the append-only buffer by the watcher's sender task (fixed range, yields every 256 events); live events go to the queue meanwhile and are drained after the replay, so order is kept and nothing is doubled. The load generator's watchers also start "from now" (`since` = their auctions' creation index) so the measurement is not the replay of old history. Known limit: the buffer is never trimmed (memory grows with the run; fine for the demo, noted in SPECS).
+- Regression test: tests/regression/test_issue_404_feed_replay_longer_than_queue.py
+- Status: fixed
+- Lesson: every bounded buffer needs a test with more input than it holds; a "dead" subscriber must be visible (closed or counted), never a silent state.
+
+## ISSUE-405: STATUS stalled the node for over a second and made the leader change every few seconds
+- Date found / by: 2026-12-02, lead, failover measurement on the svm machines ("no ready leader found"; terms rose by 1-2 every few seconds on an idle cluster, two nodes reported LEADER at once; `status` took 21 s for three nodes)
+- Symptom: after the load tests (29 000 bids in the log) every STATUS call, which the CLI, the dashboard (it polls) and the measurement tools all make, made the cluster elect a new leader.
+- Root cause: `Node.status()` reported `state.digest()`, the SHA-256 of the canonical JSON of the whole state, computed synchronously on the event loop. It cost 1.1 s with 29 000 bids on the svm CPU, longer than the 0.5-1 s election timeout, so followers timed out while the leader was hashing and the leader missed its own heartbeats. It grew with the history, so tests with small states never saw it.
+- Fix (commit): STATUS `digest` is now a running SHA-256 chain over the applied entries (O(1) per entry, rebuilt identically when a node replays its log after a restart); two nodes with equal `(applied, digest)` applied the same entries in the same order. The full-state digest remains available on request (`QUERY digest`) for the checker and tests.
+- Regression test: tests/regression/test_issue_405_status_must_not_hash_the_whole_state.py
+- Status: fixed
+- Lesson: any request handler that is O(state) blocks Raft's timers; check every handler against a large state, and run the idle cluster for a minute after a load test to see whether it stays stable. Open follow-up: `QUERY auctions` returns every bid of every auction (3 MB at this size); paginate or summarise before the dashboard polls it against a long-running cluster.
+
+## ISSUE-406: every CI job failed at `pip install -e ".[dev]"` once `results/` was committed
+- Date found / by: 2026-12-02, lead, after the user reported CI failing for the last 15 commits (CI output is not readable by us: private repo, no `gh`; found by repeating the CI install in a fresh virtualenv)
+- Symptom: the first step of every CI job failed with "Multiple top-level packages discovered in a flat-layout: ['bidraft', 'results']"; no test ever ran there. Locally everything was green because the package had been installed long before the second folder existed.
+- Root cause: `pyproject.toml` had no package list, so setuptools tried automatic discovery, which refuses a repository with more than one top-level folder. `results/` (measurement data) arrived in commit a54db26; `deploy/` (generated configs) would have broken it too.
+- Fix (commit): `[tool.setuptools.packages.find] include = ["bidraft*"]`; the regression test checks the setting, and the real install was verified in a fresh venv.
+- Regression test: tests/regression/test_issue_406_pip_install_with_extra_top_level_folders.py
+- Status: fixed
+- Lesson: the CI result of the fix still has to be confirmed by the user. Our laptop and svm runs never exercise the install step. A "local CI mirror" must start from a fresh virtualenv, which is now the gate: create a new venv, `pip install -e ".[dev]"`, then ruff, mypy and pytest. Earlier red runs, if any, before a54db26 are unexplained until we can read a CI log; the user can paste the first failing step.
+
+## ISSUE-407: mypy passed on the Windows laptop and failed on the Linux CI runner
+- Date found / by: 2026-12-02, lead, after `gh` gave access to the CI logs (run history of 19 runs read)
+- Symptom: the `lint-and-types` job failed with `bidraft/launcher/procs.py:70: error: Module has no attribute "CREATE_NEW_PROCESS_GROUP"` in every run from commit 7563ca9 to 221ac4e (8 runs), while mypy was green on the laptop.
+- Root cause: `subprocess.CREATE_NEW_PROCESS_GROUP` exists only on Windows. mypy checks for the platform it runs on, and the guard was a module variable (`IS_WINDOWS`), which mypy cannot narrow on.
+- Fix (commit): the guard is the literal `sys.platform == "win32"`. A regression test runs mypy for `--platform linux` and `--platform win32`.
+- Regression test: tests/regression/test_issue_407_mypy_passes_on_every_platform.py
+- Status: fixed
+- Lesson: our local checks ran on one OS, CI on another; platform-dependent code needs the check for both. The earlier statement in ISSUE-406 that all CI jobs failed at the install step was only true for run c69cff4; the other failures had the causes in ISSUE-407 to ISSUE-409 and the early ones listed in the journal.
+
+## ISSUE-408: the node's failover metric stayed empty when an election fitted between two ticks
+- Date found / by: 2026-12-02, lead, from the CI log (`test_failover_measurement_sees_an_outage_and_a_new_leader`, `assert None is not None`, Python 3.10, two runs)
+- Symptom: `METRICS.failover_ms` was None after a leader change on a fast machine; the load generator's failover measurement then reported no server-side time.
+- Root cause: the stopwatch started only after a tick that saw "no leader". When the election completed between two ticks (a few milliseconds on localhost), no tick saw the gap.
+- Fix (commit): `FailoverWatch` in `bidraft/metrics`: a leader that differs from the previous one counts as a failover even if no tick saw the gap, measured over the tick between the two observations.
+- Regression test: tests/regression/test_issue_408_failover_missed_when_election_fits_in_one_tick.py
+- Status: fixed
+- Lesson: a test that passes on a slow laptop and fails on a fast runner points at a missing case, not at "flakiness"; read the assertion, not the retry button.
+
+## ISSUE-409: a scenario test assumed the leader found a moment earlier is still the leader
+- Date found / by: 2026-12-02, lead, from the CI log (`test_follower_redirects_and_leader_hint_is_followed`, `'n1' == 'n3'`, once)
+- Symptom: the test failed once on the CI runner although the system behaved correctly.
+- Root cause: it compared the answering node with the leader seen before the write; a re-election in between (likely on a loaded runner) changes the answer.
+- Fix (commit): the test compares with the leader at the end and accepts the follower only if it became leader. The deterministic version of the race (leader stopped before the write) is the regression test.
+- Regression test: tests/regression/test_issue_409_redirect_test_assumed_a_stable_leader.py
+- Status: fixed
+- Lesson: a value read from a live cluster is stale the moment it is read; assert on properties that hold whoever leads.

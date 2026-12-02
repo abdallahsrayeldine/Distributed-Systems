@@ -22,3 +22,7 @@ id_rsa*
 
 # Claude Code per-machine settings
 .claude/settings.local.json
+deploy/generated/
+
+# browser test screenshots (tests/ui)
+tests/ui/screenshots/

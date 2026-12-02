@@ -66,7 +66,7 @@ def spawn(spec: ProcessSpec, run_dir: Path) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     out = open(run_dir / ("%s.out" % spec.node_id), "ab")  # noqa: SIM115 (owned by the child)
     kwargs: dict[str, Any] = {}
-    if IS_WINDOWS:
+    if sys.platform == "win32":      # literal check: mypy narrows on it (ISSUE-407)
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
@@ -102,13 +102,17 @@ def running_pid(run_dir: Path, node_id: str) -> int | None:
     return pid
 
 
-def stop(run_dir: Path, node_id: str, grace_s: float = 2.0) -> bool:
-    """Stop the node's process found via the pidfile. True if a process was stopped."""
+def stop(run_dir: Path, node_id: str, grace_s: float = 2.0, hard: bool = False) -> bool:
+    """Stop the node's process found via the pidfile. True if a process was stopped.
+
+    SIGTERM first (the node shuts down cleanly), SIGKILL if it is still there after `grace_s`;
+    `hard=True` sends SIGKILL at once, which is what a crash looks like (demo: kill the leader).
+    """
     pid = running_pid(run_dir, node_id)
     if pid is None:
         return False
     try:
-        os.kill(pid, signal.SIGTERM)
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM) if hard else signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         return False
     deadline = time.time() + grace_s

@@ -178,3 +178,44 @@ class Stopwatch:
         """Forget everything."""
         self._started_at = None
         self._last = None
+
+
+class FailoverWatch:
+    """Failover time as a node sees it: from losing a leader to knowing a new one (ISSUE-408).
+
+    `observe(leader)` is called once per tick with the leader the node currently knows (or
+    None). A tick without leader starts the measurement; the next tick with a leader ends it. If
+    the election was so fast that no tick saw the gap, a leader that differs from the previous one
+    still counts, measured over the one tick between the two observations.
+    """
+
+    def __init__(self, now_ms: NowMs = monotonic_ms) -> None:
+        """Create a watch with the injected clock."""
+        self._now = now_ms
+        self._watch = Stopwatch(now_ms)
+        self._leader: str | None = None
+        self._seen_at = 0
+        self.last_ms: int | None = None
+
+    def observe(self, leader: str | None) -> int | None:
+        """Feed the leader known at this tick; returns the failover ms when one just ended."""
+        now = self._now()
+        if leader is None:
+            if self._leader is not None:
+                self._watch.start()
+            return None
+        done: int | None = None
+        if self._watch.running:
+            done = self._watch.stop()
+        elif self._leader is not None and leader != self._leader:
+            done = now - self._seen_at
+        if done is not None:
+            self.last_ms = done
+        self._leader = leader
+        self._seen_at = now
+        return done
+
+    def elapsed(self) -> int | None:
+        """Running measurement so far, else the last finished one, else None."""
+        running = self._watch.elapsed() if self._watch.running else None
+        return running if running is not None else self.last_ms

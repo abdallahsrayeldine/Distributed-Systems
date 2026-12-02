@@ -32,6 +32,7 @@ class Subscriber:
         self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=queue_size)
         self.task: asyncio.Task[None] | None = None
         self.dead = False
+        self.replay: tuple[int, int] = (0, 0)   # slice of the feed's event buffer still to send
 
     def wants(self, event: dict[str, Any]) -> bool:
         """True if this watcher follows the auction the event belongs to (`*` follows all)."""
@@ -76,22 +77,17 @@ class Feed:
 
     def subscribe(self, auction_id: str, since: int, send: Send,
                   is_closed: Callable[[], bool]) -> Subscriber:
-        """Register a watcher; buffered events with index > `since` are queued first.
+        """Register a watcher; buffered events with index > `since` are sent first.
 
-        Replay and registration happen in one synchronous step, so no event is lost or doubled
-        between the replay and the live stream (clients also de-duplicate by (index, seq)).
+        The replay range is fixed and the watcher is registered in one synchronous step, so no
+        event is lost or doubled between the replay and the live stream (clients also
+        de-duplicate by (index, seq)).
         """
         sub = Subscriber(auction_id, send, is_closed, self._queue_size)
-        start = bisect_right(self._indexes, since)
-        for index, seq, event in self._events[start:]:
-            if sub.wants(event):
-                try:
-                    sub.queue.put_nowait(self._message(index, seq, event))
-                except asyncio.QueueFull:
-                    sub.dead = True
-                    break
-        if sub.dead:
-            return sub
+        # The replay is read lazily from the (append-only) buffer by the sender task, so it may be
+        # far longer than the live queue (ISSUE-404); events published meanwhile go to the queue,
+        # which is only drained after the replay, so order is kept and nothing is doubled.
+        sub.replay = (bisect_right(self._indexes, since), len(self._events))
         self._subs.append(sub)
         sub.task = asyncio.ensure_future(self._pump(sub))
         return sub
@@ -99,6 +95,14 @@ class Feed:
     async def _pump(self, sub: Subscriber) -> None:
         """Send queued messages to one watcher until it leaves or is dropped."""
         try:
+            start, end = sub.replay
+            for n, (index, seq, event) in enumerate(self._events[start:end]):
+                if sub.is_closed():
+                    return
+                if sub.wants(event):
+                    await sub.send(self._message(index, seq, event))
+                if n % 256 == 255:
+                    await asyncio.sleep(0)             # let the node keep serving others
             while not sub.dead:
                 msg = await sub.queue.get()
                 if sub.is_closed():

@@ -144,3 +144,52 @@ then S1 (messages, transport, logging) on its own branch.
 - `bidraft/node/` written by the lead: config, gateway, leader duties, feed, node. Eight scenarios on a real localhost cluster (full auction with automatic close and settle, redirect, idempotent resend, failover and restart, watchers, edge forwarding, STATUS/METRICS/LOG_TAIL, isolated leader); the checker passes after each.
 - Learned: the 60 s anti-sniping window (V07) also applies to short test auctions, so scenario tests shrink `ANTI_SNIPE_WINDOW_MS` by monkeypatch. Demo auctions that receive a bid in their last minute extend, as designed.
 - Fixed the EVENT example in `messages.py` (events use the key `type`, not `event`) and regenerated PROTOCOL.md. Added `Reply.closed` to the transport so the feed can drop a watcher that left.
+- Multiprocess test (real processes, name server bootstrap, kill -9 of the leader, restart, checker) found ISSUE-401 immediately: restart with the name server down never completed. Red test first, then the saved `bootstrap.json` fallback.
+- Edge nodes and the autoscaler (P1): `RaftNode.peer_load`, `Autoscaler` policy with unit tests, leader wiring, `--id/--port/--data-dir` overrides so the launcher starts edges from one template. A multiprocess test starts three voters, a name server and a launcher, opens four watchers, sees the leader start edge `e1` through the launcher (it joins as a learner and serves STATUS), then stops it when the watchers leave. Deployment note: do not run nodes with `python -I` on the svm machines (the package is not pip-installed there; use the repository as working directory).
+- Load generator (`bidraft/loadgen`): `bids`, `sweep`, `watch` (voters only versus voters plus edge nodes) and `failover` (launcher KILL on the svm machines) with exact percentiles; scenario tests run all of them against a real localhost cluster.
+- Deployment tooling: `bidraft/deploy/plan.py` (pure: ports, per-machine configs, cluster.json with tunnel ports, tunnel commands) with unit tests; `tools/deploy.py` (ssh/scp with BatchMode only; `sync`, `up`, `status`, `tunnels`, `down`, `clean`, `--dry-run`); `bidraft.launcher.ctl` (control CLI); KILL gets `hard` (SIGKILL, like a crash). Edge `eN` is placed on machine (N-1) mod 3, so clients can compute where an edge runs. Layout on each machine: `~/bidraft/{code,conf,data,run}`.
+
+## 2026-12-02: ISSUE-403, the launcher START_EDGE "hang"
+Hours went into suspecting the launcher server (faulthandler dumps, handler logging, fresh-process
+comparisons) because `start-edge` timed out on the svm machines while every in-process path
+worked. The cause was in the client: the sub-command's positional `port` overwrote the global
+`--port`, so ctl dialled the edge's port. Fix and regression test in the same commit; the lesson is
+in ISSUES.md. Also added `bidraft/deploy/README.md` (the hygiene guard had flagged the package).
+
+## 2026-12-02: web dashboard (`bidraft/dashboard`)
+- Built the user and admin dashboard as a laptop-side program: own asyncio HTTP/1.1 server (limits, Host and Origin checks, CSP, static files without traversal, SSE), a polling backend over `UserClient`/`PeerClient`, an `EventHub` that supervises the nodes' `watch` and moves to another node on failure, and a vanilla JS front end (user view with feed, rejection codes, proxy-bid outcome, anti-sniping notice and balances; admin view with node cards, topology, log tail, metrics, fault and process buttons, checker, no-leader banner).
+- Tests: unit tests against a fake cluster (routing, size limits, bad JSON, SSE framing, traversal, handlers, hub), scenario tests on a real 3-node cluster with an in-process launcher (full auction, feed order, isolate and heal of the leader, kill and restart through `/api/proc`, feed fail-over, checker), and Playwright browser tests with screenshots (`tests/ui/screenshots`, git-ignored; skipped when Playwright is missing).
+- **ISSUE-501.** Wiring the fault buttons showed that `FAULT drop_to`/`delay_to` changed a second `FaultLayer` that the `PeerClient` never consulted (`Node.start` replaced `self.faults`). STATUS looked right while traffic was unaffected; only the inbound half of a partition worked. Fixed with a one-line reorder in `bidraft/node/node.py` and a regression test.
+- Hurdles: Windows resets a connection that is closed with unread data, which lost early error responses (cure: half-close and drain before closing, `_linger`); Playwright's sync API cannot run inside an asyncio loop, so the UI tests run the cluster and dashboard on a background thread (`tests/scenarios/dashboard/stack.py`); an HTML5-invalid bid silently blocked submission, so the form uses `novalidate` and the server's rejection is shown; the 60 s anti-sniping window is patched to a few seconds in scenario and UI tests.
+- Known limits: countdown clock skew (see SPECS), the symlink-traversal unit test skips on Windows.
+
+## 2026-12-02: ISSUE-404, the fan-out measurement delivered zero events
+With ctl fixed the edges started and the fan-out run finished, but 200 watchers (and a 6-watcher
+and a bare-socket probe) saw no events at all. The probe showed that even live events were missing
+on a cluster that had already committed tens of thousands of bids: the replay for `since=0`
+overflowed the per-watcher queue and the watcher was silently discarded. Fixed in the feed (lazy
+replay) and in the load generator (watchers start from "now"). Results of the earlier zero-event
+run were discarded (rows removed from `results/raw/fanout.jsonl`).
+
+## 2026-12-02: ISSUE-405, an idle cluster that kept changing leader
+The failover measurement could not find a ready leader. The cluster was idle yet its term rose every
+few seconds and two nodes claimed leadership. Polling STATUS made it worse, and `status` took 21 s.
+Profiling the real log on svm-11 showed `digest()` at 1.1 s for 29 000 bids: STATUS blocked the loop
+longer than the election timeout. STATUS now reports a running hash; details in ISSUES.md.
+
+## 2026-12-02: why was CI red? (ISSUE-406)
+The user asked why CI failed for the last 15 commits. We cannot read the CI result, so each CI job
+was repeated by hand: lint, types, tests on Python 3.12 (laptop) and on Linux Python 3.10 (svm-11),
+and the multiprocess job (which needs the package installed because it starts `python -I -m`).
+All passed. A fresh virtualenv with `pip install -e ".[dev]"`, the first step of every job, failed:
+setuptools could not choose between `bidraft` and `results/`. Fixed in pyproject; the gate now
+starts from a fresh venv.
+
+## 2026-12-02: CI history became readable (GitHub CLI)
+The user logged in to `gh` through the browser device flow (the token stays in gh's keyring; nothing
+is written to the repo). The history shows 19 runs: green up to e329421, then red from 34f80f4. Causes, in order:
+an unsorted import and `bidraft.entries` missing from the first push of the core (34f80f4);
+mypy on Linux (ISSUE-407, 8 runs); a flaky test and the failover metric on Python 3.10 (ISSUE-408,
+409 and ISSUE-501's test, which depended on who the leader was); and the install failure (ISSUE-406)
+in c69cff4. ISSUE-406 was therefore real but not the only cause, and my first answer to the user
+("found a likely cause") was incomplete. Lesson recorded in ISSUE-407: read the CI log first.

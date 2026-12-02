@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>BidRaft</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/js/theme.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="/" data-nav="user" aria-label="BidRaft home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M9 22h14M12 22l-2-7 6-3 6 3-2 7" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="16" cy="8.5" r="2.5" fill="currentColor"/>
+      </svg>
+      <span class="brand-name">BidRaft</span>
+    </a>
+    <nav class="tabs" aria-label="Views">
+      <a href="/" id="tab-user" data-nav="user">Auctions</a>
+      <a href="/admin" id="tab-admin" data-nav="admin">Cluster admin</a>
+    </nav>
+    <div class="spacer"></div>
+    <div id="cluster-pill" class="pill pill-muted" data-testid="cluster-pill" title="Cluster state">
+      <span class="dot"></span><span id="cluster-pill-text">Connecting...</span>
+    </div>
+    <div class="who">
+      <label for="user-name">You are</label>
+      <input id="user-name" name="user" type="text" autocomplete="off" spellcheck="false"
+             maxlength="32" list="known-users" placeholder="your name" data-testid="user-name">
+      <datalist id="known-users"></datalist>
+    </div>
+    <span id="live-indicator" class="live is-off" data-testid="live-indicator"
+          title="Live feed connection"><span class="dot"></span><span id="live-text">Live feed</span></span>
+    <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch colour theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"
+        fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+    </button>
+  </header>
+
+  <div id="banners" class="banners" role="region" aria-label="Cluster warnings" aria-live="polite"></div>
+
+  <main id="main" tabindex="-1">
+    <!-- ============================== USER VIEW ============================== -->
+    <section id="view-user" class="view" data-view="user" aria-labelledby="h-auctions">
+      <div class="layout">
+        <div class="col-main">
+          <div class="section-head">
+            <h1 id="h-auctions">Auctions</h1>
+            <div class="segmented" role="group" aria-label="Filter auctions" id="auction-filter">
+              <button type="button" data-filter="all" aria-pressed="true">All</button>
+              <button type="button" data-filter="open" aria-pressed="false">Open</button>
+              <button type="button" data-filter="done" aria-pressed="false">Finished</button>
+            </div>
+          </div>
+          <div id="auction-list" class="cards" data-testid="auction-list"></div>
+          <p id="auctions-empty" class="empty" hidden>
+            No auctions yet. Create the first one with the form on the right.
+          </p>
+        </div>
+
+        <aside class="col-side" aria-label="Your account and live feed">
+          <section class="panel" aria-labelledby="h-account">
+            <h2 id="h-account">Your account</h2>
+            <div class="balance" data-testid="balance">
+              <span id="balance-value" class="balance-value">0</span>
+              <span class="unit">credits</span>
+            </div>
+            <form id="deposit-form" class="form-row" autocomplete="off">
+              <div class="field">
+                <label for="deposit-amount">Add credits</label>
+                <input id="deposit-amount" name="amount" type="number" inputmode="numeric"
+                       min="1" step="1" placeholder="100" required data-testid="deposit-amount">
+              </div>
+              <button class="btn" type="submit" data-testid="deposit-submit">Deposit</button>
+            </form>
+            <div class="chips" aria-label="Quick amounts">
+              <button type="button" class="chip" data-quick="50">+50</button>
+              <button type="button" class="chip" data-quick="100">+100</button>
+              <button type="button" class="chip" data-quick="500">+500</button>
+            </div>
+            <div id="deposit-result" class="result" role="status" aria-live="polite"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="h-create">
+            <h2 id="h-create">Create an auction</h2>
+            <form id="create-form" class="stack" autocomplete="off">
+              <div class="field">
+                <label for="create-item">Item</label>
+                <input id="create-item" name="item" type="text" maxlength="80" required
+                       placeholder="Vintage desk lamp" data-testid="create-item">
+              </div>
+              <div class="two">
+                <div class="field">
+                  <label for="create-price">Start price</label>
+                  <input id="create-price" name="start_price" type="number" inputmode="numeric"
+                         min="1" step="1" value="10" required data-testid="create-price">
+                </div>
+                <div class="field">
+                  <label for="create-duration">Duration</label>
+                  <select id="create-duration" name="duration" data-testid="create-duration">
+                    <option value="30">30 seconds</option>
+                    <option value="60">1 minute</option>
+                    <option value="120" selected>2 minutes</option>
+                    <option value="300">5 minutes</option>
+                    <option value="900">15 minutes</option>
+                  </select>
+                </div>
+              </div>
+              <details class="advanced">
+                <summary>Advanced</summary>
+                <div class="field">
+                  <label for="create-increment">Minimum raise (increment)</label>
+                  <input id="create-increment" name="increment" type="number" min="1" step="1"
+                         placeholder="1">
+                </div>
+              </details>
+              <button class="btn btn-primary" type="submit" data-testid="create-submit">
+                List the item
+              </button>
+              <div id="create-result" class="result" role="status" aria-live="polite"></div>
+            </form>
+          </section>
+
+          <section class="panel" aria-labelledby="h-feed-user">
+            <h2 id="h-feed-user">Live feed</h2>
+            <ol class="ticker" id="ticker-user" data-testid="ticker" aria-live="off"></ol>
+          </section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================== ADMIN VIEW ============================== -->
+    <section id="view-admin" class="view" data-view="admin" aria-labelledby="h-admin" hidden>
+      <div class="section-head">
+        <h1 id="h-admin">Cluster admin</h1>
+        <p class="muted" id="admin-subtitle"></p>
+      </div>
+      <div class="tiles" id="metric-tiles" data-testid="metric-tiles"></div>
+
+      <div class="layout admin">
+        <div class="col-main">
+          <section class="panel" aria-labelledby="h-topology">
+            <div class="panel-head">
+              <h2 id="h-topology">Replication topology</h2>
+              <button type="button" class="btn btn-small" id="heal-all" data-testid="heal-all">
+                Heal all faults
+              </button>
+            </div>
+            <div id="topology" class="topology" data-testid="topology"></div>
+            <ul class="legend" aria-label="Legend">
+              <li><span class="swatch sw-leader"></span>Leader</li>
+              <li><span class="swatch sw-follower"></span>Follower</li>
+              <li><span class="swatch sw-learner"></span>Learner</li>
+              <li><span class="swatch sw-down"></span>Unreachable</li>
+              <li><span class="swatch sw-cut"></span>Link cut by a fault</li>
+            </ul>
+            <div id="admin-result" class="result" role="status" aria-live="polite"></div>
+          </section>
+
+          <h2 class="section-title">Nodes</h2>
+          <div id="node-cards" class="cards nodes" data-testid="node-cards"></div>
+
+          <section class="panel" aria-labelledby="h-log" id="logtail-panel">
+            <div class="panel-head">
+              <h2 id="h-log">Log tail</h2>
+              <div class="inline">
+                <label for="log-node" class="visually-hidden">Node</label>
+                <select id="log-node" data-testid="log-node"></select>
+                <label for="log-count" class="visually-hidden">Entries</label>
+                <select id="log-count">
+                  <option>10</option><option selected>20</option><option>50</option>
+                  <option>100</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="log" data-testid="log-table">
+                <thead><tr><th>#</th><th>Term</th><th>Type</th><th>Request</th><th>Data</th></tr></thead>
+                <tbody id="log-body"></tbody>
+              </table>
+            </div>
+            <p class="muted small" id="log-note"></p>
+          </section>
+        </div>
+
+        <aside class="col-side" aria-label="Checker and events">
+          <section class="panel" aria-labelledby="h-checker" id="checker-panel">
+            <div class="panel-head">
+              <h2 id="h-checker">Checker verdict</h2>
+              <button type="button" class="btn btn-small" id="checker-run">Run check</button>
+            </div>
+            <div id="checker-verdict" class="verdict verdict-muted" data-testid="checker-verdict"
+                 role="status" aria-live="polite">Loading...</div>
+            <div id="checker-detail" class="checker-detail"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="h-feed-admin">
+            <h2 id="h-feed-admin">Committed events</h2>
+            <ol class="ticker" id="ticker-admin" aria-live="off"></ol>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

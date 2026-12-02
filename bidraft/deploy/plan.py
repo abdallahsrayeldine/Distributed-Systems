@@ -1,0 +1,165 @@
+"""The deployment plan: which process runs where, with which ports, configs and tunnels.
+
+Layout on every svm machine (all relative to `~/bidraft`, the working directory of every process;
+no root needed, ports only in 47001-47099, brief and D24):
+
+    code/   the repository (a tar of `git archive HEAD`), put on PYTHONPATH
+    conf/   generated configs: <node>.json, edge-template.json, launcher.json
+    data/   one directory per node (Raft log, meta, events); local disk, never NFS
+    run/    launcher pidfiles and process output
+
+Ports per machine: node 47001, name server 47002 (svm-11 only), launcher 47003, edge node eN on
+47010+N (placed on machine (N-1) mod 3, so a client can compute where an edge runs). The laptop
+reaches everything through SSH tunnels: local port = 47100 + 100 * machine index + (remote - 47000),
+e.g. n1 on svm-11 is 127.0.0.1:47101 and the launcher of svm-11-2 is 127.0.0.1:47203.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+NODE_PORT = 47001
+NS_PORT = 47002
+LAUNCHER_PORT = 47003
+EDGE_PORT_BASE = 47010
+TUNNEL_BASE = 47100
+MAX_EDGES = 6
+
+
+@dataclass(frozen=True)
+class Machine:
+    """One svm machine: its ssh alias (from the user's ssh config), address and voter id."""
+
+    alias: str
+    host: str
+    index: int
+    node_id: str
+
+
+DEFAULT_MACHINES = (
+    Machine("svm-11", "128.214.11.91", 0, "n1"),
+    Machine("svm-11-2", "128.214.9.25", 1, "n2"),
+    Machine("svm-11-3", "128.214.9.26", 2, "n3"),
+)
+
+RAFT = {"heartbeat_ms": 100, "election_timeout_min_ms": 500, "election_timeout_max_ms": 1000}
+
+
+class DeployPlan:
+    """Everything derived from the machine list."""
+
+    def __init__(self, machines: tuple[Machine, ...] = DEFAULT_MACHINES, python: str = "python3",
+                 autoscale: dict[str, Any] | None = None) -> None:
+        """`autoscale` overrides thresholds (the demo lowers `sustain_s` and `high`)."""
+        self.machines = machines
+        self.python = python
+        self.autoscale = autoscale or {}
+        self.ns_machine = machines[0]
+
+    # ------------------------------------------------------------------ ports
+
+    def local_port(self, machine: Machine, remote_port: int) -> int:
+        """Laptop-side tunnel port for `remote_port` on `machine`."""
+        return TUNNEL_BASE + 100 * machine.index + (remote_port - 47000)
+
+    def edge_machine(self, n: int) -> Machine:
+        """Machine that hosts edge node `e<n>` (n starts at 1)."""
+        return self.machines[(n - 1) % len(self.machines)]
+
+    def edge_port(self, n: int) -> int:
+        """Remote port of edge node `e<n>`."""
+        return EDGE_PORT_BASE + n
+
+    # ------------------------------------------------------------------ configs
+
+    def _base(self, node_id: str, role: str, machine: Machine, port: int) -> dict[str, Any]:
+        """Config keys common to voters and edge nodes."""
+        return {
+            "id": node_id, "role": role, "host": machine.host, "bind_host": "0.0.0.0",
+            "port": port, "data_dir": "data/%s" % node_id,
+            "name_server": {"host": self.ns_machine.host, "port": NS_PORT},
+            "expected_voters": len(self.machines), "raft": dict(RAFT), "heartbeat_s": 2.0,
+        }
+
+    def node_config(self, machine: Machine) -> dict[str, Any]:
+        """Voter config of the node that lives on `machine` (includes the autoscaler)."""
+        cfg = self._base(machine.node_id, "voter", machine, NODE_PORT)
+        autoscale: dict[str, Any] = {
+            "enabled": True, "high": 50, "low": 5, "sustain_s": 20, "cooldown_s": 20,
+            "max_edges": MAX_EDGES,
+            "launchers": [{"host": m.host, "port": LAUNCHER_PORT} for m in self.machines],
+            "edge_port_base": EDGE_PORT_BASE,
+        }
+        autoscale.update(self.autoscale)
+        cfg["autoscale"] = autoscale
+        return cfg
+
+    def edge_template(self, machine: Machine) -> dict[str, Any]:
+        """Template the launcher of `machine` starts edge nodes from (id, port, dir overridden)."""
+        return self._base("e0", "edge", machine, 1)
+
+    def launcher_config(self, machine: Machine) -> dict[str, Any]:
+        """Launcher config: its voter, the name server (on svm-11) and the edge template."""
+        env = {"PYTHONPATH": "code"}
+        nodes: dict[str, Any] = {
+            machine.node_id: {"argv": [self.python, "-m", "bidraft.node", "--config",
+                                       "conf/%s.json" % machine.node_id], "env": env}}
+        if machine == self.ns_machine:
+            nodes["ns"] = {"argv": [self.python, "-m", "bidraft.naming", "--host", "0.0.0.0",
+                                    "--port", str(NS_PORT), "--heartbeat-interval", "2"],
+                           "env": env}
+        edge_argv = [self.python, "-m", "bidraft.node", "--config", "conf/edge-template.json",
+                     "--id", "{node_id}", "--port", "{port}", "--data-dir", "data/{node_id}"]
+        return {"run_dir": "../run", "nodes": nodes, "edge_argv": edge_argv,
+                "edge_env": {"PYTHONPATH": "code"}}
+
+    def files_for(self, machine: Machine) -> dict[str, dict[str, Any]]:
+        """`{relative path under conf/: json content}` for one machine."""
+        return {
+            "%s.json" % machine.node_id: self.node_config(machine),
+            "edge-template.json": self.edge_template(machine),
+            "launcher.json": self.launcher_config(machine),
+            "cluster-remote.json": self.cluster_json(tunnels=False),
+        }
+
+    # ------------------------------------------------------------------ laptop side
+
+    def cluster_json(self, tunnels: bool = True) -> dict[str, Any]:
+        """`cluster.json` for the CLI, dashboard and load generator.
+
+        With `tunnels` (the laptop) every entry also carries its local tunnel address; without
+        (a client running on an svm machine) the real addresses are used.
+        """
+        def entry(m: Machine, port: int, **extra: Any) -> dict[str, Any]:
+            out: dict[str, Any] = {"host": m.host, "port": port, **extra}
+            if tunnels:
+                out["local"] = "127.0.0.1:%d" % self.local_port(m, port)
+            return out
+
+        nodes: dict[str, Any] = {m.node_id: entry(m, NODE_PORT, machine=m.alias)
+                                 for m in self.machines}
+        for n in range(1, MAX_EDGES + 1):
+            m = self.edge_machine(n)
+            nodes["e%d" % n] = entry(m, self.edge_port(n), edge=True, machine=m.alias)
+        return {
+            "nodes": nodes,
+            "name_server": entry(self.ns_machine, NS_PORT),
+            "launchers": {m.alias: entry(m, LAUNCHER_PORT) for m in self.machines},
+        }
+
+    def tunnel_forwards(self, machine: Machine) -> list[tuple[int, int]]:
+        """`(local_port, remote_port)` pairs to forward to `machine` (127.0.0.1 on its side)."""
+        remote = [NODE_PORT, LAUNCHER_PORT]
+        if machine == self.ns_machine:
+            remote.append(NS_PORT)
+        remote += [self.edge_port(n) for n in range(1, MAX_EDGES + 1)
+                   if self.edge_machine(n) == machine]
+        return [(self.local_port(machine, r), r) for r in remote]
+
+    def tunnel_command(self, machine: Machine) -> list[str]:
+        """The ssh command that holds all tunnels to `machine` (uses the user's ssh config)."""
+        cmd = ["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
+               "-o", "BatchMode=yes"]
+        for local, remote in self.tunnel_forwards(machine):
+            cmd += ["-L", "127.0.0.1:%d:127.0.0.1:%d" % (local, remote)]
+        return [*cmd, machine.alias]

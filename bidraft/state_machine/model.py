@@ -38,8 +38,15 @@ class Bid:
     ts: int
     price_after: int  # visible price right after this bid
 
+    def public(self) -> dict[str, Any]:
+        """What clients may see: a proxy bid's maximum is hidden (`value` is None), ISSUE-103."""
+        out = self.to_dict()
+        if self.kind == KIND_MAX_BID:
+            out["value"] = None
+        return out
+
     def to_dict(self) -> dict[str, Any]:
-        """JSON form (also the public view of a bid)."""
+        """Full JSON form including the proxy maximum (replicated state and digest only)."""
         return {
             "index": self.index,
             "user": self.user,
@@ -100,8 +107,8 @@ class Auction:
     def public_view(self) -> dict[str, Any]:
         """Client-facing view (CONTRACTS.md 3.6), fresh copies only.
 
-        There is no ``max`` field, but ``bids[].value`` of a ``MAX_BID`` is the proxy maximum:
-        the contract lists ``value`` for every bid, so those maxima are visible in the history.
+        There is no ``max`` field and ``bids[].value`` of a ``MAX_BID`` is None: the proxy
+        maximum stays secret (ISSUE-103); settlement still uses the real one.
         """
         return {
             "id": self.id,
@@ -113,6 +120,6 @@ class Auction:
             "price": self.price,
             "leader": self.leader,
             "deadline": self.deadline,
-            "bids": [b.to_dict() for b in self.bids],
+            "bids": [b.public() for b in self.bids],
             "outcome": copy.deepcopy(self.outcome),
         }

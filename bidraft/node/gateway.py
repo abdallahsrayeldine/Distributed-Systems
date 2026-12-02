@@ -23,6 +23,7 @@ from bidraft.raft import RaftNode, Role
 from bidraft.state_machine import AuctionState, Result
 
 WRITE_TYPES = ("CREATE_AUCTION", "DEPOSIT", "PLACE_BID")
+RESERVED_PREFIXES = ("close:", "settle:")   # request ids only the leader may use
 
 Forward = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -124,6 +125,11 @@ class Gateway:
     async def handle_write(self, msg: dict[str, Any]) -> dict[str, Any]:
         """Answer one write request (see the module docstring)."""
         self.stats["writes"] += 1
+        if str(msg["req_id"]).startswith(RESERVED_PREFIXES):
+            # Leader-internal ids (ISSUE-101): refuse before anything reaches the log.
+            return {"type": "RESULT", "from": self.node_id, "req_id": "%s-res" % msg["req_id"],
+                    "ok": False, "code": "INVALID",
+                    "data": {"reason": "req_id is reserved for leader entries"}}
         self.inflight_count += 1
         try:
             if self.raft.is_learner:

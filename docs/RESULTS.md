@@ -1,0 +1,87 @@
+# Measurements (svm machines, 2026-12-02)
+
+All numbers come from `tools/measure.py` against the real cluster: three voters on svm-11,
+svm-11-2 and svm-11-3, one Raft log per node on local disk (fsync before every acknowledgement),
+Python 3.10.12, autoscaler off (`--no-autoscale`). The load generator runs on svm-11 itself, so
+client and node share that machine's CPU. Raw rows: `results/raw/{sweep,fanout,failover}.jsonl`.
+Numbers are single runs on shared university VMs, so read them as orders of magnitude, not as
+benchmarks.
+
+## 1. Write throughput and latency (sweep of closed-loop bidders)
+
+Each worker bids on one of four long auctions, one request at a time (`PLACE_BID`, committed on
+a majority before the reply). Two sweeps: before and after ISSUE-402 (pipelined replication).
+
+| workers | before: bids/s | p50 ms | p95 ms | after: bids/s | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|
+| 1 | 105 | 6.7 | 25.8 | 162 | 5.9 | 7.3 |
+| 2 | 49 | 37.6 | 85.0 | 230 | 8.2 | 11.0 |
+| 4 | 52 | 69.7 | 140.7 | 211 | 18.4 | 25.2 |
+| 8 | 56 | 140.8 | 230.4 | 202 | 38.9 | 53.4 |
+| 16 | 65 | 225.6 | 438.3 | 201 | 77.9 | 107.0 |
+| 32 | 85 | 331.5 | 620.6 | 194 | 162.8 | 201.1 |
+| 64 | 66 | 1036.6 | 1446.6 | 191 | 330.7 | 384.0 |
+
+Reading: before the fix, more writers made things worse (the leader resent every unacknowledged
+entry, ISSUE-402). After it, throughput peaks near 230 bids/s at two workers and holds about
+190-200 bids/s up to 64 workers, with latency growing linearly (a queue in front of one leader).
+The plateau is most likely the leader's serial work per entry (one fsync and one JSON round per
+entry); group commit (batching several proposals per fsync) is the obvious next step and is
+listed as P2, not done. A single bid takes about 6 ms end to end, with a majority of three
+machines and a disk flush in the path.
+
+## 2. Live-feed fan-out, with and without edge nodes
+
+200 and 600 watchers (all auctions, from "now") spread round robin over the listed nodes, with
+four bidders at full speed. Event latency is the time from sending a bid to a watcher receiving
+its BID event, measured in one process (no clock skew).
+
+| watchers | nodes serving watchers | event p50 ms | event p95 ms | bids/s |
+|---|---|---|---|---|
+| 200 | 3 voters | 36.9 | 58.7 | 99 |
+| 200 | 3 voters + 3 edges | 39.4 | 64.7 | 103 |
+| 600 | 3 voters | 81.2 | 109.2 | 47 |
+| 600 | 3 voters + 3 edges | 81.7 | 130.3 | 48 |
+
+Reading, honestly: **this setup does not show a benefit from edge nodes.** Every watcher lives
+in the one load-generator process on svm-11, which parses all events (up to 400 000 per run) and
+shares the machine with a voter, so the client is the bottleneck, not the nodes; bid throughput
+falls from 200/s to 100/s and 47/s only because of that process. Showing the edge effect needs
+watchers spread over several client processes or machines; that is the planned follow-up for
+the report. What the run does show: delivery is complete (every watcher received every accepted bid, `complete_watchers` equals the watcher count), watchers
+on voters and on edges behave the same, and the extra edges cost nothing measurable.
+
+## 3. Failover (leader killed with SIGKILL while a client writes)
+
+The killed node is the leader found by STATUS; the kill goes through that machine's launcher
+(`kill --hard`, SIGKILL). A probe client writes a small deposit every 50 ms. "Outage" is the time
+from the kill until the first write started after it was acknowledged (so it includes the
+election, the new leader becoming ready and the client's retry); "ready" is the new leader's own
+`failover_ms` metric.
+
+| run | killed | new leader | client outage ms | new leader failover_ms |
+|---|---|---|---|---|
+| 1 | n2 | n3 | 1162 | 11 |
+| 2 | n3 | n2 | 1692 | 21 |
+| 3 | n2 | n3 | 1160 | 10 |
+| 4 | n3 | n2 | 1695 | 21 |
+| 5 | n2 | n1 | 1662 | 23 |
+
+Median outage 1.66 s, range 1.16-1.70 s: the election timeout (500-1000 ms) plus pre-vote and the
+client's retry back-off; the new leader itself is ready within about 20 ms of winning. After all five kills (each node restarted afterwards) the invariant checker
+passed on the data of the three machines (`tools/deploy.py check`: 29 711 committed entries,
+159 auctions, identical digests, invariants 1-6 hold).
+
+## 4. What the measurements found (bugs, not only numbers)
+
+| Issue | How the measurement exposed it |
+|---|---|
+| ISSUE-402 | throughput fell when going from one to two writers |
+| ISSUE-403 | `ctl start-edge` dialled the wrong port while starting the fan-out edges |
+| ISSUE-404 | zero events delivered to 200 watchers once the history exceeded the watcher queue |
+| ISSUE-405 | after the load tests every STATUS stalled a node for over a second and caused elections |
+
+## 5. Not measured yet
+
+4- and 5-voter runs; adding voters at runtime (P2); fan-out with watchers on several machines;
+autoscaler reaction time on the real cluster (the demo thresholds are in `deploy.py --demo`).

@@ -132,6 +132,7 @@ class RaftNode:
         self._next_index: dict[str, int] = {}
         self._match_index: dict[str, int] = {}
         self._last_heard: dict[str, int] = {}
+        self.peer_load: dict[str, float] = {}   # load each peer reported in its last reply
         self._last_sent: dict[str, int] = {}
 
         self._listeners: list[Callable[[LogEntry, Any], None]] = []
@@ -185,6 +186,7 @@ class RaftNode:
                     "last_heard_ms": heard,
                     "heard_ago_ms": None if heard is None else self._now - heard,
                     "learner": p in self._learners,
+                    "load": self.peer_load.get(p),
                 }
         return {
             "id": self.node_id, "role": self.role.value, "term": self.term,
@@ -364,6 +366,7 @@ class RaftNode:
         self._next_index.clear()
         self._match_index.clear()
         self._last_heard.clear()
+        self.peer_load.clear()
         self._last_sent.clear()
 
     def _init_peer(self, peer: str, now_ms: int) -> None:
@@ -522,6 +525,11 @@ class RaftNode:
                    self._log.entries_from(nxt, self.config.max_entries_per_append)]
         self._last_sent[peer] = now_ms
         self.stats["appends_sent"] += 1
+        if entries:
+            # Pipelining: assume delivery and move on, so the next proposal sends only what is new
+            # instead of every unacknowledged entry again (ISSUE-402). A lost message makes the
+            # follower reject, and the rejection path below rewinds to its `conflict_index`.
+            self._next_index[peer] = nxt + len(entries)
         self._send(peer, rpc.append_entries(
             self.node_id, self._new_req_id(), self.term, prev, prev_term, entries,
             self.commit_index, now_ms))
@@ -537,18 +545,27 @@ class RaftNode:
         if self.role is not Role.LEADER or term < self.term or src not in self._match_index:
             return
         self._last_heard[src] = now_ms
+        self.peer_load[src] = float(msg.get("load", 0) or 0)
         if msg["success"]:
             match = min(int(msg["match_index"]), self.last_index)
             if match >= self._match_index[src]:
                 self._match_index[src] = match
-                self._next_index[src] = match + 1
+                self._next_index[src] = max(self._next_index[src], match + 1)
             self._advance_commit(now_ms)
-            if self._match_index[src] < self.last_index:
-                self._send_append(src, now_ms)  # keep streaming until the peer is caught up
+            if self._next_index[src] <= self.last_index:
+                self._send_append(src, now_ms)  # entries not sent yet: keep streaming
             return
         # Rejected: jump back using conflict_index (never below what is known to match).
         old = self._next_index[src]
         hint = max(1, int(msg["conflict_index"]))
+        if src in self._learners and hint <= self._match_index[src]:
+            # The learner's log is shorter than what it once acknowledged: it lost its disk (an
+            # edge node redeployed empty). Forget the stale progress so it is re-synced. Safe
+            # because learners never count towards a quorum, so commit cannot move back; a merely
+            # stale (reordered) rejection costs one redundant re-send and the next success
+            # restores match_index. Voters keep the floor: a voter losing its log is outside the
+            # Raft model.
+            self._match_index[src] = hint - 1
         new = max(self._match_index[src] + 1, min(old, hint))
         self._next_index[src] = new
         if new != old:
@@ -606,9 +623,12 @@ class RaftNode:
             self._become_follower(term, now_ms)
         self.leader_id = str(msg["leader_id"])
         self._last_leader_contact = now_ms
+        # A live leader at our term makes any pre-vote round we started pointless; without this a
+        # late grant from a peer that is out of lease would still start an election and depose it.
+        self._prevoting = False
         self._reset_election_timer(now_ms)
 
-        prev = int(msg["prev_log_index"])
+        prev =int(msg["prev_log_index"])
         prev_term = int(msg["prev_log_term"])
         mine = self._log.term_at(prev)
         if mine is None or mine != prev_term:

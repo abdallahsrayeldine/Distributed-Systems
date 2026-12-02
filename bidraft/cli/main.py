@@ -111,7 +111,8 @@ def fmt_event(msg: dict[str, Any]) -> str:
     kind = ev.get("type", "?")
     if kind == "BID":
         return "%s BID %s by %s (%s %s) -> price %s, leader %s" % (
-            head, ev.get("auction_id"), ev.get("user"), ev.get("kind"), ev.get("value"),
+            head, ev.get("auction_id"), ev.get("user"), ev.get("kind"),
+            "hidden" if ev.get("value") is None else ev.get("value"),
             ev.get("price"), ev.get("leader"))
     if kind == "EXTENDED":
         return "%s %s new deadline %s" % (head, paint("EXTENDED", "yellow"), ev.get("deadline"))
@@ -181,8 +182,9 @@ async def run(args: argparse.Namespace) -> int:
                 return 1
             print(json.dumps(a, indent=2) if args.json else fmt_auction(a))
             for bid in a.get("bids", []):
+                value = "hidden" if bid["value"] is None else bid["value"]
                 print("   #%s %-8s %s %s -> price %s" % (bid["index"], bid["user"], bid["kind"],
-                                                         bid["value"], bid["price_after"]))
+                                                         value, bid["price_after"]))
             return 0
         if args.cmd == "balance":
             who = args.who or args.user
@@ -214,6 +216,8 @@ async def show_status(client: UserClient, cluster: Cluster, args: argparse.Names
         try:
             reply = await client.read("STATUS", node=node_id)
         except ConnectionError:
+            if cluster.nodes[node_id].get("edge"):
+                continue         # optional edge nodes (autoscaled) are simply not running
             print("%-6s %s" % (node_id, paint("DOWN", "red")))
             exit_code = 1
             continue

@@ -378,7 +378,7 @@ Required fields: `node_id`.
 ```
 
 ### KILL (added: V04)
-Kill a node process (found by pidfile, never by name; ISSUE-006). From **dashboard** to **launcher**.
+Kill a node process (found by pidfile, never by name; ISSUE-006). With `hard` true it is killed at once (SIGKILL, like a crash); otherwise it gets SIGTERM and a short grace. From **dashboard** to **launcher**.
 Required fields: `node_id`.
 
 ```json
@@ -386,7 +386,8 @@ Required fields: `node_id`.
   "type": "KILL",
   "from": "dashboard",
   "req_id": "dash-6",
-  "node_id": "n1"
+  "node_id": "n1",
+  "hard": true
 }
 ```
 

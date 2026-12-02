@@ -22,11 +22,13 @@ class Launcher:
     """Owns the process specs of this machine and the pidfile directory."""
 
     def __init__(self, run_dir: Path, specs: dict[str, ProcessSpec],
-                 edge_argv: list[str] | None = None) -> None:
+                 edge_argv: list[str] | None = None,
+                 edge_env: dict[str, str] | None = None) -> None:
         """`edge_argv` may contain `{node_id}` and `{port}` placeholders for START_EDGE."""
         self.run_dir = run_dir
         self.specs = dict(specs)
         self.edge_argv = edge_argv
+        self.edge_env = dict(edge_env or {})
 
     @classmethod
     def from_config(cls, path: Path) -> "Launcher":
@@ -35,7 +37,8 @@ class Launcher:
         base = path.parent
         specs = {nid: ProcessSpec(nid, list(n["argv"]), n.get("cwd"), dict(n.get("env", {})))
                  for nid, n in cfg.get("nodes", {}).items()}
-        return cls(base / cfg.get("run_dir", "run"), specs, cfg.get("edge_argv"))
+        return cls(base / cfg.get("run_dir", "run"), specs, cfg.get("edge_argv"),
+                   cfg.get("edge_env"))
 
     def spawn(self, node_id: str) -> dict[str, Any]:
         """Start a configured node; no-op if it already runs."""
@@ -48,9 +51,9 @@ class Launcher:
         pid = procs.spawn(spec, self.run_dir)
         return {"ok": True, "code": "OK", "data": {"node_id": node_id, "pid": pid}}
 
-    def kill(self, node_id: str) -> dict[str, Any]:
-        """Stop a node process (found by pidfile)."""
-        stopped = procs.stop(self.run_dir, node_id)
+    def kill(self, node_id: str, hard: bool = False) -> dict[str, Any]:
+        """Stop a node process (found by pidfile); `hard` kills it like a crash (SIGKILL)."""
+        stopped = procs.stop(self.run_dir, node_id, hard=hard)
         return {"ok": stopped, "code": "OK" if stopped else "NOT_RUNNING",
                 "data": {"node_id": node_id}}
 
@@ -65,7 +68,7 @@ class Launcher:
             if not self.edge_argv:
                 return {"ok": False, "code": "NO_EDGE_TEMPLATE", "data": {}}
             argv = [a.format(node_id=node_id, port=port) for a in self.edge_argv]
-            self.specs[node_id] = ProcessSpec(node_id, argv)
+            self.specs[node_id] = ProcessSpec(node_id, argv, None, dict(self.edge_env))
         return self.spawn(node_id)
 
     def stop_edge(self, node_id: str) -> dict[str, Any]:
@@ -83,6 +86,11 @@ class Launcher:
         return out
 
 
+def _log(event: str, /, **fields: Any) -> None:
+    """Print server problems (handler errors, malformed lines) to the launcher output file."""
+    print(event, fields, flush=True)
+
+
 class LauncherServer:
     """Serves launcher messages over the JSON transport."""
 
@@ -92,7 +100,7 @@ class LauncherServer:
         self.launcher = launcher
         self.node_id = node_id
         self._seq = 0
-        self._server = MessageServer(host, port, self._handle)
+        self._server = MessageServer(host, port, self._handle, logger=_log)
 
     @property
     def bound_port(self) -> int:
@@ -116,7 +124,7 @@ class LauncherServer:
         elif kind == "SPAWN":
             body = self.launcher.spawn(msg["node_id"])
         elif kind == "KILL":
-            body = self.launcher.kill(msg["node_id"])
+            body = self.launcher.kill(msg["node_id"], bool(msg.get("hard", False)))
         elif kind == "RESTART":
             body = self.launcher.restart(msg["node_id"])
         elif kind == "START_EDGE":
