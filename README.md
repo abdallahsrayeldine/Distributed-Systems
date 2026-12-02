@@ -14,7 +14,7 @@ is exactly one winner, charged exactly once, even if a server crashes mid-auctio
 flowchart LR
   U[Users: CLI and dashboard] -->|1 lookup| DNS[Name server]
   U -->|2 request| L
-  subgraph Raft group: svm-11, svm-11-2, svm-11-3
+  subgraph raft["Raft group (svm-11, svm-11-2, svm-11-3)"]
     L[Leader] --> F1[Follower]
     L --> F2[Follower]
   end
@@ -34,11 +34,14 @@ flowchart LR
 
 ## Quickstart
 ```
-python -m pip install -e ".[dev]"
-make test      # unit, regression, hygiene, scenarios
-make ci        # same checks as GitHub Actions
-make hooks     # pre-push hook that runs the fast tests
+python -m venv .venv
+.venv/Scripts/python -m pip install -e ".[dev]"      # Linux/macOS: .venv/bin/python
+.venv/Scripts/python -m pytest                       # all tests that can run locally
+.venv/Scripts/python -m ruff check . && .venv/Scripts/python -m mypy
+.venv/Scripts/python tools/install_hooks.py          # pre-push hook running the fast tests
 ```
+Where `make` exists (Linux, the svm machines): `make test`, `make ci`, `make hooks` do the same.
+`make` is not installed on the Windows laptop, so the commands above are the reference.
 
 ## Working rules
 - Every change comes with tests; every bug gets an entry in `docs/ISSUES.md` and a regression test.

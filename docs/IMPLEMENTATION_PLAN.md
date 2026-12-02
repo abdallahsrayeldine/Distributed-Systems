@@ -45,14 +45,15 @@ Each sub-package gets its own `README.md` in the commit that creates it (enforce
 | `config.json` | id, host, port, role, name-server address, tunables (heartbeat, election range, increment) | read at start; never hard-coded |
 
 ## 4. Design details the plan leaves open (decisions to confirm in review)
-1. **Idempotency table lives in the state machine**, not only in leader memory. The plan says the leader "remembers" request ids; a new leader after failover must remember too, otherwise a resend after a crash double-counts. Storing `request_id -> result` in replicated state keeps invariant 4/5 across failover. Same behaviour from the user's side.
+1. **Idempotency table lives in the state machine**, not only in leader memory. The plan says the leader "remembers" request ids; a new leader after failover must remember too, otherwise a resend after a crash double-counts. Storing `request_id -> result` in replicated state keeps invariant 4/5 across failover. Same behaviour from the user's side. **Duplicates are filtered inside `apply`**, not only at the gateway before the append: after a failover a resend can reach the new leader while the first copy is already in the log, giving two entries with the same request id. The second one applies as a no-op that returns the stored result.
 2. **EXTEND is derived inside BID apply.** Plan 6 says each auction step (open, extended, closed, settled) is one log entry, and anti-sniping must not race with CLOSE. Appending a separate EXTEND after a BID would allow a CLOSE to slip between them. We compute the new deadline inside `apply(BID)` from the stored `ts`, and emit an `EXTENDED` event (same log index) for the feed and the admin view. The `EXTEND` entry type is reserved but unused. To be recorded as deviation V07 after you approve.
 3. **A bid is rejected if its `ts` is at or after the auction deadline**, even if the leader's CLOSE has not been appended yet. This is deterministic (uses only the stored `ts`), so every node agrees.
 4. **Entry timestamps**: leader sets `ts = max(own clock, last log ts)` (never backwards, Plan 5.3). A new leader also takes the max.
 5. **Proxy-bid rules** (to be pinned down with tests first): ties go to the earlier bidder; a bidder raising their own maximum does not change the price; a new bid below `price + increment` is rejected with the current price; the displayed price is one increment above the second-highest maximum, capped at the leader's maximum.
 6. **Settlement**: after CLOSE the leader appends SETTLE with a payment id (`<auction>-<attempt>`); `apply(SETTLE)` charges the winner and credits the seller or, if the balance is too low, advances to the next-highest bidder who pays their own highest standing price (D09) and records a new attempt. No candidate left: auction ends unsold.
 7. **Read path**: STATUS and watching are served from committed state on any node. Bids and deposits always go through the leader. No read-your-writes promise across nodes for the feed (eventual, Plan 1).
-8. **Leader step-down**: a leader that hears a higher term steps down. It does not also check for lost-majority by timer, since a minority leader simply cannot commit; clients get a timeout and retry elsewhere (invariant 6).
+8. **Leader step-down and check-quorum.** A leader steps down when it hears a higher term, **and also when it has not heard from a majority within one election timeout** (check-quorum). After that its gateway answers `NOT_LEADER`/refuses bids. This implements the plan's "the side without a majority stops accepting bids" (Sec. 2) and Figure 2 ("no majority: stay, refuse bids"). Without it an isolated leader would keep showing itself as leader and accept bids that can never commit, and the admin view would show two leaders in different terms during the partition demo. It is an implementation of the plan, not a deviation; recorded as D16.
+9. **Outcome of an auction (invariant 3).** "Exactly one winner" is made precise as: every closed auction has exactly one *outcome*, identical on every node, either (winner, price) or *unsold* (no bids, or the fallback chain ran out); only the final winner is charged, once. After a fallback the winner may change from A to B before settlement completes, but there is never more than one settled outcome. Recorded as D15; the checker is written against this definition.
 
 ## 5. Message-to-module map
 | Message (Plan Sec. 7) | Sender -> receiver | Handled in |
@@ -103,6 +104,7 @@ No calendar dates yet (D01). Every slice ends with tests green on CI, docs and j
 | Slice | Content | Tier | Demoable at the end | Tag |
 |---|---|---|---|---|
 | S0 | Scaffold, records, CI guardrails | - | Repo, CI green | (done) |
+| S0b | **svm check before any code**: you paste the output of `python3 --version`, `pip install --user --dry-run pytest` and a reachability test of a high port from the laptop. The version shapes the transport code (no `asyncio.run` before 3.7; 3.10+ would lift the 3.8 limits). Until then we keep to 3.8 | - | Python target confirmed or kept at 3.8 | |
 | S1 | `messages`, `transport`, fault hook points, structured logging | P0 | Two processes exchange messages | |
 | S2 | Raft core on simulated network: election, heartbeats | P0 | Scenario: one leader per term under drops | `v0.1-election` |
 | S3 | Replication, persistence, restart/catch-up; real-TCP nodes on localhost | P0 | 3 local processes elect a leader and replicate a no-op | |
@@ -122,12 +124,14 @@ No calendar dates yet (D01). Every slice ends with tests green on CI, docs and j
 
 ## 9. Risks and how we handle them
 - *Raft subtleties* (commit rule for old terms, vote persistence, log truncation): simulated-network property tests with many seeds, plus the Students' Guide checklist (reference only).
-- *svm environment unknown* (Python version, ports reachable from the laptop, `pip --user`): S9 starts with a read-only check; local multi-process mode is the fallback for every demo step.
+- *svm environment unknown* (Python version, ports reachable from the laptop, `pip --user`): checked in S0b, before the first line of node code; local multi-process mode is the fallback for every demo step.
+- *CI is only a claim until observed.* The repo is private, so the GitHub Actions API is not readable from here: you open the Actions tab and tell me the result (or give me a way to read it), and no slice is called done until its run is green. Optional extra: protect `main` with a required status check (repo setting you control; I'll check first how it treats direct pushes by the owner so it does not block our own pushes).
 - *Dashboard scope*: built last among P0, on top of STATUS/LOG_TAIL/METRICS so it can be cut independently.
 - *Clock on the svm machines*: NTP assumed (Plan 5.3). If skew shows up, it is recorded in `ISSUES.md` with a regression test.
 
 ## 10. Open questions for you
-1. Do you approve decisions 4.1 (replicated idempotency table) and 4.2 (EXTEND derived inside BID)? Both slightly refine the plan's wording and would be logged as deviations.
-2. Names of teammates and who presents which component (for `OWNERSHIP.md`).
-3. Demo date and slot length, when known.
-4. svm SSH key setup and the read-only environment check (S9).
+1. Do you approve 4.1 (replicated idempotency table, dedupe in `apply`), 4.2 (EXTEND derived inside BID), the LOG_TAIL/METRICS messages (V07-V09), check-quorum (4.8, D16) and the outcome definition (4.9, D15)?
+2. Branching: direct pushes to `main` (as now) versus a short-lived branch that is merged only after CI is green.
+3. Tools: enable Python Playwright, fetching a frontend-design skill, and web research?
+4. Names of teammates and who presents which component (for `OWNERSHIP.md`); demo date and slot length when known.
+5. The svm check (S0b) output, and a look at the first CI run (private repo).

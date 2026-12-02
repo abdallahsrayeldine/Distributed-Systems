@@ -36,3 +36,21 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_002_mypy_config.py::test_mypy_python_version_not_pinned_below_supported
 - Status: fixed
 - Lesson: pinned tool targets rot; keep compatibility checks in the matrix, not in tool config.
+
+## ISSUE-003: CI jobs fail when a selected marker has no tests yet
+- Date found / by: 2026-12-02, advisor review after the first two pushes (before CI was observed)
+- Symptom: `pytest -m multiprocess` (and `-m ui`) exits with code 5 ("no tests collected") because every test is deselected, so the CI job and `make ci` would be red.
+- Root cause: the CI jobs were written ahead of the tests they will run.
+- Fix (commit): the commands tolerate exit code 5 with a comment, until S3 (multiprocess) and S10 (ui) add tests; the regression test fails if a marker has no tests AND the command does not tolerate 5, so the tolerance is checked and the job cannot silently rot.
+- Regression test: tests/regression/test_issue_003_empty_marker_jobs.py::test_single_marker_commands_tolerate_no_tests
+- Status: fixed
+- Lesson: observe the first CI run; add jobs together with the tests they run, or make them tolerant on purpose.
+
+## ISSUE-004: pre-push hook could not run on the laptop
+- Date found / by: 2026-12-02, advisor review
+- Symptom: the hook called `make fast`, but Git for Windows has no `make`, and the system `python` has no pytest (it is in `.venv`).
+- Root cause: hook written for Linux conventions without checking the actual environment.
+- Fix (commit): hook uses `.venv/Scripts/python.exe` or `.venv/bin/python`, falls back to python3/python, and calls pytest directly.
+- Regression test: tests/regression/test_issue_004_precommit_hook.py::test_hook_does_not_depend_on_make
+- Status: fixed
+- Lesson: a guardrail that does not run on the real machine is only a claim; prove it fires (see JOURNAL).

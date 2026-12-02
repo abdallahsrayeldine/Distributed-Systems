@@ -64,4 +64,11 @@ demo mapped to plan Section 8, test strategy and slices S0-S14 with tiers and a 
 surfaced while writing it and are logged as proposed deviations V07-V09 (EXTEND derived inside BID,
 LOG_TAIL/METRICS messages, replicated idempotency table), awaiting approval.
 
-**Next.** Stop for the Phase 1 checkpoint; after approval start S1 (messages, transport, logging).
+**Advisor review of the pushed scaffold.** Found, and fixed in the next commit:
+- ISSUE-003: `pytest -m multiprocess` exits 5 with no tests, so those CI jobs would be red. Confirmed locally (exit 5). Now tolerated explicitly until S3/S10, with a regression test.
+- ISSUE-004: the pre-push hook called `make`, which Git for Windows lacks. Confirmed `make` is missing here. Hook now uses `.venv` Python directly.
+- The GitHub Actions API returned 404 for the repo, i.e. it is private: CI results cannot be read from this machine, so CI is **not yet observed**. Asked the user to look at the Actions tab.
+- Plan gaps closed: check-quorum (D16), dedupe at apply time, the one-outcome definition for unsold/fallback auctions (D15), svm Python check moved to S0b before any node code.
+- Housekeeping: row order in DECISIONS/DEVIATIONS, quoted Mermaid subgraph title, `.gitattributes` with LF endings, direct `python -m` commands in the README.
+
+**Next.** Stop for the Phase 1 checkpoint; after approval start S0b (svm check) and S1 (messages, transport, logging).

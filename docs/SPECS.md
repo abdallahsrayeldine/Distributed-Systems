@@ -59,7 +59,7 @@ Values marked *tunable* live in config, never in code.
 ## Safety invariants (checked by `checker`)
 1. All nodes apply the same committed entries in the same order.
 2. No bid is accepted after its auction's CLOSE entry.
-3. Each closed auction has exactly one winner, identical everywhere.
+3. Each closed auction has exactly one outcome, identical everywhere: (winner, price) or unsold (no bids, or the fallback chain ran out). Only the final winner is settled (D15).
 4. The winner is charged exactly once.
 5. A bid confirmed to a user is never lost while a majority survives.
 6. A minority partition never commits anything.

@@ -1,0 +1,5 @@
+# Scripts and sources go from Windows laptops to Linux servers: keep LF line endings.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary
