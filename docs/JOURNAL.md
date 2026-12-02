@@ -77,5 +77,17 @@ svm check output and teammate names in their next message. Records updated on br
 The repo is private, so I cannot read CI; the user relays the Actions result before anything is merged to `main`.
 `main` itself has had two pushes whose CI runs are still unobserved.
 
+**svm access findings (same day).** The user pasted a login session. It shows: svm machines are reached
+through the jump host `melkki.cs.helsinki.fi` (an interactive server where heavy jobs are forbidden); svm-11 runs
+Ubuntu 22.04 and has a **local home directory per host** (so an SSH key must be installed on each of the three svm
+machines separately); melkki's home is a network home. Python version and `pip --user` are still unchecked.
+Consequence for the plan: svm ports are probably not reachable straight from the laptop, so the laptop dashboard
+and CLI would need SSH tunnels (`-L` through melkki) or must run on a machine inside the network; to be
+confirmed in S0b and recorded as a deviation if it changes D08.
+The user also pasted the account password in chat. It was **not used and not stored anywhere**; the user was told to change it
+and to use key-based login instead (D02). No credential is in the repo (a hygiene test scans for them).
+
+**Standing instruction.** After any context compaction, read all of `docs/` first. Made durable in `CLAUDE.md`.
+
 **Next.** Wait for the user's CI report for `main` and `docs/record-approvals`, then the svm output (S0b);
 then S1 (messages, transport, logging) on its own branch.
