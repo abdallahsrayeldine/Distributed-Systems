@@ -150,13 +150,18 @@ def cmd_clean(plan: DeployPlan, r: Runner) -> None:
         print("cleaned", m.alias)
 
 
+def tar_failed(returncode: int, data: bytes) -> bool:
+    """True if a `tar` of a live data directory really failed (status 1 = a file grew: fine)."""
+    return returncode > 1 or not data
+
+
 def collect_data(plan: DeployPlan, dest: str) -> None:
     """Copy the data directory of every voter from its machine into `dest` (one folder each)."""
     for mb in plan.members:
         proc = subprocess.run([*SSH, mb.machine.alias,
                                "tar -C ~/bidraft/data -cf - %s" % mb.node_id],
                               capture_output=True, check=False)
-        if proc.returncode != 0:
+        if tar_failed(proc.returncode, proc.stdout):
             raise SystemExit("could not read the data of %s: %s"
                              % (mb.node_id, proc.stderr.decode(errors="replace")[:200]))
         with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:

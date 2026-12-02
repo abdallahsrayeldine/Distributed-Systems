@@ -297,3 +297,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_409_redirect_test_assumed_a_stable_leader.py
 - Status: fixed
 - Lesson: a value read from a live cluster is stale the moment it is read; assert on properties that hold whoever leads.
+
+## ISSUE-410: the demo's checker step aborted on "file changed as we read it"
+- Date found / by: 2026-12-02, lead, first rehearsal of `tools/demo.py` on the svm machines (it stopped right after the `kill` step)
+- Symptom: `could not read the data of n1: tar: n1/events.jsonl: file changed as we read it` and the run ended without a result table.
+- Root cause: the checker copies each voter's data directory with `tar` while the node is running; `tar` exits with status 1 when a file grows during the copy. The tool treated every non-zero status as fatal.
+- Fix (commit): `tar_failed()` accepts status 0 and 1 (with data) and fails on 2 and above or an empty archive. The checker already tolerates a partly written last line (ISSUE-306).
+- Regression test: tests/regression/test_issue_410_checker_copy_tolerates_files_changing.py
+- Status: fixed
+- Lesson: a rehearsal on the real machines finds what the localhost scenario cannot (live files, real ssh); the steps stay the same code, only the hooks differ.
