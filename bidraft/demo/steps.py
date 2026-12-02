@@ -341,8 +341,8 @@ async def step_edge_scaling(env: DemoEnv) -> None:
             leader = await ready_leader(env)
             st = await status(env, leader) if leader else None
             for item in (st or {}).get("autoscale", {}).get("recent", []):
-                if item.get("action") == "start":
-                    return str(item.get("node", item.get("node_id", "an edge")))
+                if item.get("action") == "start" and item.get("ok"):
+                    return str(item.get("edge"))
             return None
         edge = await wait_until(edge_started, 90, "the leader to start an edge node")
         env.say("    load on %s made the leader start edge node %s" % (node, edge))
