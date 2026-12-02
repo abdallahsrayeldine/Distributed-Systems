@@ -52,6 +52,7 @@ def test_watchers_receive_every_accepted_bid_through_voters_and_edges(tmp_path: 
             await c.wait_for(lambda: c.nodes["e1"].raft is not None
                              and c.nodes["e1"].raft.leader_id is not None, 10, "edge to follow")
             cluster = c.cluster(["n1", "n2", "n3", "e1"])
+            await run_bids(cluster, workers=2, duration_s=1.0, entry=["n1", "n2", "n3"])  # history
             r = await run_watchers(cluster, count=8, nodes=["n2", "n3", "e1"], bid_workers=2,
                                    duration_s=1.5, entry=["n1", "n2", "n3"])
             assert r["bids"]["codes"].get("OK", 0) >= 2

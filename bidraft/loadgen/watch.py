@@ -23,7 +23,9 @@ async def run_watchers(cluster: Cluster, count: int, nodes: list[str], bid_worke
     """Run `count` watchers on `nodes` (round robin) while `bid_workers` bidders run."""
     if not nodes:
         raise ValueError("need at least one node to watch")
-    auctions = await create_auctions(cluster, max(1, bid_workers), "wt", entry)
+    created: list[int] = []
+    auctions = await create_auctions(cluster, max(1, bid_workers), "wt", entry, created)
+    since = max(created, default=0)       # watch from now on; the old history is not the load
     sent: dict[tuple[str, str, int], float] = {}
     latencies: list[float] = []
     seen_per_watcher = [0] * count
@@ -36,7 +38,7 @@ async def run_watchers(cluster: Cluster, count: int, nodes: list[str], bid_worke
         nonlocal ready
         node = nodes[i % len(nodes)]
         first = True
-        async for msg in client.watch("*", node, since=0):
+        async for msg in client.watch("*", node, since=since):
             if first:
                 first = False
                 ready += 1

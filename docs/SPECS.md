@@ -59,6 +59,7 @@ Values marked *tunable* live in config, never in code.
 | Autoscaler | leader starts an edge node after load stays high 20 s, stops one when low | Plan 5.5 |
 | Autoscaler defaults | high 50 (watchers + writes in flight on the busiest voter), low 5, sustain 20 s, cooldown 20 s, at most 3 edges, edge `eN` on port base+N, newest edge stopped first | D30 |
 | Load report | carried in APPEND_REPLY | Plan 7 |
+| Node feed buffer | every applied event is kept in memory for `since` replay (never trimmed, fine for a demo run); replay is read lazily by each watcher's sender task, live events wait in a 10 000-message queue per watcher and a watcher that overflows it is dropped and resumes with `since` | ISSUE-404 |
 
 ## Safety invariants (checked by `checker`)
 1. All nodes apply the same committed entries in the same order.
@@ -87,3 +88,20 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 | Fan-out | sender and watchers share one process, so event latency (send to BID event received) needs no clock sync |
 | Failover | outage = kill to first acknowledged probe write started after the kill; also the new leader's own `failover_ms` from METRICS |
 
+
+## Dashboard (`bidraft/dashboard`)
+| Spec | Value |
+|---|---|
+| Process | laptop-side program `python -m bidraft.dashboard --cluster cluster.json --port 8080`; asyncio and stdlib only; nodes serve no HTTP |
+| Binding | `127.0.0.1` by default (a warning for anything else); `Host` must be a loopback name, `Origin` (if sent) must match; strict CSP, no inline script or style |
+| Limits | body 64 KiB, headers 16 KiB, request line 4096 B, 64 headers, 64 connections, 32 live-feed clients, read timeout 10 s, handler timeout 30 s; log tail at most 200 entries |
+| Input | JSON with `application/json` only; whitelist per request type (user `[A-Za-z0-9_.-]{1,32}`, integer bounds, delay at most `MAX_DELAY_MS`); malformed input gets 4xx, never a crash |
+| Reads | `STATUS`/`METRICS` polled every second from each node (connect-probe first, so a dead node is not queued); auctions read from the best-ranked reachable node; leader = ready LEADER with the highest term |
+| Writes | through `UserClient.write` with a 8 s deadline and a request id namespaced by user; the node's RESULT (`ok`, `code`, `data`, `index`) is returned unchanged, so rejection codes and the proxy-bid outcome show in the UI |
+| Live feed | one `watch` supervised by `EventHub`: ring buffer of 2000 events, de-duplicated by `(index, seq)`, SSE id `index.seq`, resume with `Last-Event-ID`, bounded per-client queue (overflow sends `lagged` and a resync); the hub moves to another reachable node when the current one fails |
+| Faults | `isolate` = a partition rule on that node alone (one-sided, enough because outbound and inbound are both blocked on it); `heal_all` heals every reachable node |
+| Process control | launcher messages KILL, RESTART, SPAWN, LIST; a node maps to a launcher by the `launcher` field in `cluster.json` (or the only launcher) |
+| Secrecy | public views hide maximum bids (the state machine already does); the admin log tail shows raw entries, including maxima, and is labelled as such |
+| Time | countdowns use the server's clock offset; node deadlines are the leader's wall clock, so skew between the leader's machine and the laptop shifts a countdown (the node stays authoritative) |
+| Checker | `/api/checker` runs `load_run` and `check` over `--data-dir` in a worker thread, cached for 2 s |
+| Tests | unit (fake cluster), scenario (real 3-node cluster plus in-process launcher), browser (Playwright, marker `ui`, screenshots) |

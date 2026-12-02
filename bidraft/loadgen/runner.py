@@ -25,8 +25,12 @@ LONG_AUCTION_MS = 3_600_000   # one hour: the run never reaches a deadline
 
 
 async def create_auctions(cluster: Cluster, count: int, prefix: str = "lg",
-                          entry: list[str] | None = None) -> list[str]:
-    """Create `count` long auctions and return their ids."""
+                          entry: list[str] | None = None,
+                          indexes: list[int] | None = None) -> list[str]:
+    """Create `count` long auctions and return their ids.
+
+    If `indexes` is given, the log index of each creation is appended to it.
+    """
     seller = UserClient("%s-seller" % prefix, cluster, entry)
     ids: list[str] = []
     try:
@@ -37,6 +41,8 @@ async def create_auctions(cluster: Cluster, count: int, prefix: str = "lg",
             if not r.get("ok"):
                 raise RuntimeError("could not create an auction: %r" % (r,))
             ids.append(str(r["data"]["auction_id"]))
+            if indexes is not None and r.get("index") is not None:
+                indexes.append(int(r["index"]))
     finally:
         await seller.close()
     return ids

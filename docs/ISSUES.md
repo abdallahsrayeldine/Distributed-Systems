@@ -234,3 +234,21 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_403_ctl_start_edge_port_clash.py
 - Status: fixed
 - Lesson: when a call "hangs" on one path only, first check that it reaches the right address before debugging the server; the deployment tests exercised `Launcher` and `LauncherServer` but never the ctl argument parsing.
+
+## ISSUE-502: the browser tests broke every asyncio test that ran after them
+- Date found / by: 2026-12-02, dashboard build (first full-suite run with tests/ui included)
+- Symptom: 123 tests in tests/unit (and later folders) failed with "asyncio.run() cannot be called from a running event loop" in the full run, but passed alone.
+- Root cause: the `browser` fixture of tests/ui was session-scoped, so `sync_playwright()` stayed entered after the ui tests; Playwright's sync API keeps a running event loop on the main thread while it is active.
+- Fix (commit): the fixture is module-scoped, so Playwright is stopped when the ui module ends.
+- Regression test: tests/regression/test_issue_502_ui_browser_fixture_leaks_event_loop.py
+- Status: fixed
+- Lesson: a session fixture that owns an event loop or other thread-global state leaks into unrelated tests; run the whole suite, not only the new folder, before calling a slice done.
+
+## ISSUE-404: a watcher whose replay was longer than its queue received nothing, silently
+- Date found / by: 2026-12-02, lead, fan-out measurement on the svm machines (200 watchers, 0 events delivered, voters only and with edges; a bare probe with `since=0` also got 0 events while bids were committing)
+- Symptom: after a few seconds of load a new `SUBSCRIBE since=0` stayed connected and delivered neither the history nor the live events; the client's reconnect loop kept hitting the same wall.
+- Root cause: `Feed.subscribe` copied every buffered event after `since` into the watcher's bounded queue (10 000). On overflow it marked the watcher dead and returned without registering it and without closing the connection. The scenario tests ran with a short history, so the limit was never reached.
+- Fix (commit): the replay is read lazily from the append-only buffer by the watcher's sender task (fixed range, yields every 256 events); live events go to the queue meanwhile and are drained after the replay, so order is kept and nothing is doubled. The load generator's watchers also start "from now" (`since` = their auctions' creation index) so the measurement is not the replay of old history. Known limit: the buffer is never trimmed (memory grows with the run; fine for the demo, noted in SPECS).
+- Regression test: tests/regression/test_issue_404_feed_replay_longer_than_queue.py
+- Status: fixed
+- Lesson: every bounded buffer needs a test with more input than it holds; a "dead" subscriber must be visible (closed or counted), never a silent state.

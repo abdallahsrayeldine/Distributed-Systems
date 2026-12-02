@@ -155,3 +155,18 @@ comparisons) because `start-edge` timed out on the svm machines while every in-p
 worked. The cause was in the client: the sub-command's positional `port` overwrote the global
 `--port`, so ctl dialled the edge's port. Fix and regression test in the same commit; the lesson is
 in ISSUES.md. Also added `bidraft/deploy/README.md` (the hygiene guard had flagged the package).
+
+## 2026-12-02: web dashboard (`bidraft/dashboard`)
+- Built the user and admin dashboard as a laptop-side program: own asyncio HTTP/1.1 server (limits, Host and Origin checks, CSP, static files without traversal, SSE), a polling backend over `UserClient`/`PeerClient`, an `EventHub` that supervises the nodes' `watch` and moves to another node on failure, and a vanilla JS front end (user view with feed, rejection codes, proxy-bid outcome, anti-sniping notice and balances; admin view with node cards, topology, log tail, metrics, fault and process buttons, checker, no-leader banner).
+- Tests: unit tests against a fake cluster (routing, size limits, bad JSON, SSE framing, traversal, handlers, hub), scenario tests on a real 3-node cluster with an in-process launcher (full auction, feed order, isolate and heal of the leader, kill and restart through `/api/proc`, feed fail-over, checker), and Playwright browser tests with screenshots (`tests/ui/screenshots`, git-ignored; skipped when Playwright is missing).
+- **ISSUE-501.** Wiring the fault buttons showed that `FAULT drop_to`/`delay_to` changed a second `FaultLayer` that the `PeerClient` never consulted (`Node.start` replaced `self.faults`). STATUS looked right while traffic was unaffected; only the inbound half of a partition worked. Fixed with a one-line reorder in `bidraft/node/node.py` and a regression test.
+- Hurdles: Windows resets a connection that is closed with unread data, which lost early error responses (cure: half-close and drain before closing, `_linger`); Playwright's sync API cannot run inside an asyncio loop, so the UI tests run the cluster and dashboard on a background thread (`tests/scenarios/dashboard/stack.py`); an HTML5-invalid bid silently blocked submission, so the form uses `novalidate` and the server's rejection is shown; the 60 s anti-sniping window is patched to a few seconds in scenario and UI tests.
+- Known limits: countdown clock skew (see SPECS), the symlink-traversal unit test skips on Windows.
+
+## 2026-12-02: ISSUE-404, the fan-out measurement delivered zero events
+With ctl fixed the edges started and the fan-out run finished, but 200 watchers (and a 6-watcher
+and a bare-socket probe) saw no events at all. The probe showed that even live events were missing
+on a cluster that had already committed tens of thousands of bids: the replay for `since=0`
+overflowed the per-watcher queue and the watcher was silently discarded. Fixed in the feed (lazy
+replay) and in the load generator (watchers start from "now"). Results of the earlier zero-event
+run were discarded (rows removed from `results/raw/fanout.jsonl`).
