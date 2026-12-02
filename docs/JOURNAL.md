@@ -71,4 +71,11 @@ LOG_TAIL/METRICS messages, replicated idempotency table), awaiting approval.
 - Plan gaps closed: check-quorum (D16), dedupe at apply time, the one-outcome definition for unsold/fallback auctions (D15), svm Python check moved to S0b before any node code.
 - Housekeeping: row order in DECISIONS/DEVIATIONS, quoted Mermaid subgraph title, `.gitattributes` with LF endings, direct `python -m` commands in the README.
 
-**Next.** Stop for the Phase 1 checkpoint; after approval start S0b (svm check) and S1 (messages, transport, logging).
+**Phase 1 checkpoint answers (same day).** User approved V07, V08, V09, D15 and D16; chose short-lived
+branches merged only after green CI (D17, supersedes D12); enabled all proposed tools (D18); will paste the
+svm check output and teammate names in their next message. Records updated on branch `docs/record-approvals`.
+The repo is private, so I cannot read CI; the user relays the Actions result before anything is merged to `main`.
+`main` itself has had two pushes whose CI runs are still unobserved.
+
+**Next.** Wait for the user's CI report for `main` and `docs/record-approvals`, then the svm output (S0b);
+then S1 (messages, transport, logging) on its own branch.

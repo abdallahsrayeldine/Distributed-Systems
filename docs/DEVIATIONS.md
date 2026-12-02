@@ -1,4 +1,4 @@
-# Deviations from the approved plan and from the brief
+﻿# Deviations from the approved plan and from the brief
 
 Each entry: where we differ, why, who decided, and the effect on the final report.
 The approved plan is "BidRaft design plan (Group 25), revised", 1 Dec 2026.
@@ -11,6 +11,6 @@ The approved plan is "BidRaft design plan (Group 25), revised", 1 Dec 2026.
 | V04 | 2026-12-02 | Messages (plan Sec. 7) | Exact message set in the table | Table plus launcher messages (spawn / kill / restart) | Kill/restart from the dashboard needs a message path | User (D06) | List the extra messages in PROTOCOL.md |
 | V05 | 2026-12-02 | Next-highest bidder price (plan Sec. 5.2) | Silent | The runner-up pays their own highest standing price | Gap in the plan | User (D09) | State it as a design decision |
 | V06 | 2026-12-02 | Dashboard placement | Not specified in the plan | Runs on the laptop as a user program, not a node | Not counted as a node | User (D08) | None |
-| V07 | 2026-12-02 | Anti-sniping entry (plan Sec. 6: each auction step is one log entry) | EXTEND is its own log entry | Deadline reset is computed inside `apply(BID)` and surfaced as an EXTENDED event; the EXTEND type is reserved | A separate EXTEND entry would let CLOSE slip in between BID and EXTEND | **Proposed, awaiting user approval** (IMPLEMENTATION_PLAN 4.2) | Explain in the report as an equivalent, race-free encoding |
-| V08 | 2026-12-02 | Messages (plan Sec. 7) | Exact message set | Also LOG_TAIL and METRICS (read-only) for the admin dashboard | Dashboard needs recent log entries and metrics | **Proposed, awaiting user approval** | List in PROTOCOL.md |
-| V09 | 2026-12-02 | Idempotency (plan Sec. 5.2: "the leader remembers") | Leader remembers request ids | The request-id table is part of the replicated state, so a new leader remembers too | Resends after a failover must not double-count | **Proposed, awaiting user approval** (IMPLEMENTATION_PLAN 4.1) | Same user-visible behaviour, stronger guarantee |
+| V07 | 2026-12-02 | Anti-sniping entry (plan Sec. 6: each auction step is one log entry) | EXTEND is its own log entry | Deadline reset is computed inside `apply(BID)` and surfaced as an EXTENDED event; the EXTEND type is reserved | A separate EXTEND entry would let CLOSE slip in between BID and EXTEND | **Approved by user 2026-12-02** (IMPLEMENTATION_PLAN 4.2) | Explain in the report as an equivalent, race-free encoding |
+| V08 | 2026-12-02 | Messages (plan Sec. 7) | Exact message set | Also LOG_TAIL and METRICS (read-only) for the admin dashboard | Dashboard needs recent log entries and metrics | **Approved by user 2026-12-02** | List in PROTOCOL.md |
+| V09 | 2026-12-02 | Idempotency (plan Sec. 5.2: "the leader remembers") | Leader remembers request ids | The request-id table is part of the replicated state, so a new leader remembers too | Resends after a failover must not double-count | **Approved by user 2026-12-02** (IMPLEMENTATION_PLAN 4.1) | Same user-visible behaviour, stronger guarantee |
