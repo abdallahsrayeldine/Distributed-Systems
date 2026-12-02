@@ -132,6 +132,7 @@ class RaftNode:
         self._next_index: dict[str, int] = {}
         self._match_index: dict[str, int] = {}
         self._last_heard: dict[str, int] = {}
+        self.peer_load: dict[str, float] = {}   # load each peer reported in its last reply
         self._last_sent: dict[str, int] = {}
 
         self._listeners: list[Callable[[LogEntry, Any], None]] = []
@@ -185,6 +186,7 @@ class RaftNode:
                     "last_heard_ms": heard,
                     "heard_ago_ms": None if heard is None else self._now - heard,
                     "learner": p in self._learners,
+                    "load": self.peer_load.get(p),
                 }
         return {
             "id": self.node_id, "role": self.role.value, "term": self.term,
@@ -364,6 +366,7 @@ class RaftNode:
         self._next_index.clear()
         self._match_index.clear()
         self._last_heard.clear()
+        self.peer_load.clear()
         self._last_sent.clear()
 
     def _init_peer(self, peer: str, now_ms: int) -> None:
@@ -537,6 +540,7 @@ class RaftNode:
         if self.role is not Role.LEADER or term < self.term or src not in self._match_index:
             return
         self._last_heard[src] = now_ms
+        self.peer_load[src] = float(msg.get("load", 0) or 0)
         if msg["success"]:
             match = min(int(msg["match_index"]), self.last_index)
             if match >= self._match_index[src]:

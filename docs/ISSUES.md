@@ -207,3 +207,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_103_proxy_maximum_is_not_public.py
 - Status: fixed
 - Lesson: when a builder reports a literal reading of the contract, ask whether the literal reading is what the product needs.
+
+## ISSUE-501: FAULT rules set over the wire did not affect a node's outgoing traffic
+- Date found / by: 2026-12-02, dashboard build (reviewing how the admin fault buttons reach the nodes)
+- Symptom: after `FAULT drop_to n2` (or `delay_to`, or the outbound half of `partition`) STATUS showed the rule, but the node kept sending to n2 as before; only the inbound half of a partition worked, so the dashboard's fault buttons would have looked right while the network did not change.
+- Root cause: `Node.start` created the `PeerClient` with the fault layer made in `__init__` and then replaced `self.faults` with a second layer for the server and STATUS. FAULT messages changed the second layer, the client kept consulting the first, empty one.
+- Fix (commit): the layer is created first and the same instance is given to the client and the server.
+- Regression test: tests/regression/test_issue_501_outbound_faults_not_applied.py
+- Status: fixed
+- Lesson: objects that must share one piece of state should be handed the same instance at construction; assert identity (`client._faults is node.faults`) as well as behaviour.

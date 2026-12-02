@@ -9,6 +9,7 @@ Spec: `docs/CONTRACTS.md` section 8.
 | `node.py` | `Node`: owns the clock and event loop; bootstrap (name server or static peers), Raft tick loop, request handlers (QUERY, SUBSCRIBE, STATUS, LOG_TAIL, METRICS), metrics, name-server refresh |
 | `gateway.py` | `Gateway`: write path. `NOT_LEADER` from followers, forwarding on edge nodes, idempotent replay, propose and wait for commit, `TIMEOUT` after 5 s |
 | `duties.py` | `LeaderDuties`: the leader proposes `CLOSE` at the deadline and `SETTLE` after it, with deterministic ids |
+| `autoscaler.py` | `Autoscaler`: pure policy (sustained high load starts an edge node, sustained quiet stops the newest), `AutoscaleConfig` |
 | `feed.py` | `Feed`: buffers committed events, replays from `since`, one bounded queue per watcher |
 | `__main__.py` | `python -m bidraft.node --config node.json` |
 
@@ -21,6 +22,12 @@ python -m bidraft.node --config node.json
 ```
 Files written under `data_dir`: `meta.json` and `log.jsonl` (Raft storage), `events.jsonl` (structured
 log; its `commit` lines are what the checker reads).
+
+Edge nodes: `"role": "edge"`; they replicate as learners, forward writes to the leader and serve reads and the
+feed. With `"autoscale": {"enabled": true, "high": 50, "low": 5, "sustain_s": 20, "launchers": [{"host", "port"}],
+"edge_port_base": 47010}` the leader starts `eN` (port base+N) through a launcher when its busiest voter stays at
+or above `high` for `sustain_s`, and stops the newest edge when all edges stay at or below `low`. The launcher's
+`edge_argv` starts edges from a template config with `--id {node_id} --port {port} --data-dir ...` overrides.
 
 Rules worth knowing:
 * Raft messages are handled synchronously and in arrival order; client requests run as tasks.

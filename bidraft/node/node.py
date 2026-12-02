@@ -31,6 +31,7 @@ from bidraft.faults import FaultLayer
 from bidraft.messages import validate
 from bidraft.metrics.recorders import LatencyRecorder, RateCounter, Stopwatch
 from bidraft.naming.client import NameClient
+from bidraft.node.autoscaler import AutoscaleConfig, Autoscaler, edge_number
 from bidraft.node.config import EDGE, VOTER, NodeConfig
 from bidraft.node.duties import LeaderDuties
 from bidraft.node.feed import Feed
@@ -43,6 +44,7 @@ from bidraft.transport.client import PeerClient
 from bidraft.transport.server import MessageServer, Reply
 
 DUTY_PERIOD_MS = 50
+AUTOSCALE_PERIOD_MS = 1000
 REFRESH_PERIOD_S = 1.0
 MAX_LOG_TAIL = 500
 
@@ -79,6 +81,13 @@ class Node:
         self.commit_rate = RateCounter(window_ms=5000)
         self.failover = Stopwatch()
         self.bids_total = 0
+        self.autoscale_cfg = AutoscaleConfig.from_dict(cfg.autoscale)
+        self.autoscaler = Autoscaler(self.autoscale_cfg)
+        self.launcher_client: PeerClient | None = None
+        self.scale_log: list[dict[str, Any]] = []   # recent autoscaler actions (STATUS)
+        self._edge_launcher: dict[str, int] = {}
+        self._starting: set[str] = set()
+        self._launcher_rr = 0
 
     # ------------------------------------------------------------------ helpers
 
@@ -128,8 +137,9 @@ class Node:
         data = Path(cfg.data_dir)
         data.mkdir(parents=True, exist_ok=True)
         self.log = NodeLog(data / "events.jsonl", cfg.id, self._context)
-        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log)
+        # The same layer must feed the client (outgoing) and the server (incoming): ISSUE-501.
         self.faults = FaultLayer(cfg.id, self.log.log)
+        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log)
         self.server = MessageServer(cfg.bind_host, cfg.port, self._handle, faults=self.faults,
                                     logger=self.log.log, concurrent_async=True)
         await self.server.start()
@@ -139,6 +149,13 @@ class Node:
         self._emit("node_start", port=self.port, node_role=cfg.role, data_dir=str(data))
         voters = await self._bootstrap()
         self._start_raft(voters, FileStorage(data))
+        if self.autoscale_cfg.enabled and not cfg.is_edge:
+            launchers = self.autoscale_cfg.launchers
+            def launcher_addr(dst: str) -> tuple[str, int]:
+                entry = launchers[int(dst[1:])]
+                return str(entry["host"]), int(entry["port"])
+
+            self.launcher_client = PeerClient(launcher_addr, cfg.id, None, logger=self.log.log)
         self._tasks.append(asyncio.ensure_future(self._tick_loop()))
         if cfg.name_server is not None:
             self._tasks.append(asyncio.ensure_future(self._refresh_loop()))
@@ -158,6 +175,8 @@ class Node:
             await self.client.close()
         if self.ns is not None:
             await self.ns.close()
+        if self.launcher_client is not None:
+            await self.launcher_client.close()
         if self.log is not None:
             self._emit("node_stop")
             self.log.close()
@@ -343,6 +362,7 @@ class Node:
         assert self.raft is not None and self.duties is not None
         period = self.cfg.tick_ms / 1000
         next_duty = 0
+        next_scale = 0
         while not self.stop_event.is_set():
             try:
                 now = self.now()
@@ -353,9 +373,66 @@ class Node:
                     self.duties.step()
                     self._sync_learners()
                     self.feed.reap()
+                if now >= next_scale:
+                    next_scale = now + AUTOSCALE_PERIOD_MS
+                    self._autoscale_step(now)
             except Exception as exc:  # a bug in one tick must not stop the node
                 self._emit("tick_error", error=repr(exc))
             await asyncio.sleep(period)
+
+    def _autoscale_step(self, now: int) -> None:
+        """Leader only: feed the loads to the autoscaler and carry out its decision."""
+        raft, gw = self.raft, self.gateway
+        if not self.autoscale_cfg.enabled or raft is None or gw is None:
+            return
+        if raft.role is not Role.LEADER or not gw.ready():
+            self.autoscaler.reset()
+            return
+        voter_loads = {self.cfg.id: self.load()}
+        voter_loads.update({p: raft.peer_load.get(p, 0.0) for p in raft.voters
+                            if p != self.cfg.id})
+        edge_loads = {e: raft.peer_load.get(e, 0.0) for e in raft.learners}
+        action = self.autoscaler.decide(voter_loads, edge_loads, now)
+        if action is not None:
+            self._tasks.append(asyncio.ensure_future(self._scale(action[0], action[1])))
+
+    async def _scale(self, kind: str, edge_id: str | None) -> None:
+        """Ask a launcher to start a new edge node or stop an existing one."""
+        assert self.raft is not None and self.launcher_client is not None
+        launchers = self.autoscale_cfg.launchers
+        try:
+            if kind == "start":
+                existing = list(self.raft.learners) + sorted(self._starting)
+                edge_id = self.autoscaler.next_edge_id(existing)
+                idx = self._launcher_rr % len(launchers)
+                self._launcher_rr += 1
+                self._edge_launcher[edge_id] = idx
+                port = self.autoscale_cfg.edge_port_base + edge_number(edge_id)
+                self._starting.add(edge_id)
+                msg = {"type": "START_EDGE", "node_id": edge_id, "port": port}
+            else:
+                assert edge_id is not None
+                idx = self._edge_launcher.get(edge_id, self._launcher_for(edge_id))
+                msg = {"type": "STOP_EDGE", "node_id": edge_id}
+            msg.update({"from": self.cfg.id, "req_id": "%s-scale-%d" % (self.cfg.id, self.now())})
+            reply = await self.launcher_client.request("L%d" % idx, msg, 15.0)
+            ok = bool(reply.get("ok"))
+        except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:
+            ok = False
+            self._emit("autoscale_error", action=kind, edge=edge_id, error=repr(exc))
+        entry = {"ts": self.now(), "action": kind, "edge": edge_id, "ok": ok}
+        self.scale_log = (self.scale_log + [entry])[-10:]
+        self._emit("autoscale", **{("scale_" + k): v for k, v in entry.items()})
+        if edge_id is not None and kind == "start":
+            self._starting.discard(edge_id)
+
+    def _launcher_for(self, edge_id: str) -> int:
+        """Index of the launcher on the machine that hosts `edge_id` (first one if unknown)."""
+        addr = self.addrs.get(edge_id)
+        for i, ln in enumerate(self.autoscale_cfg.launchers):
+            if addr is not None and ln.get("host") == addr[0]:
+                return i
+        return 0
 
     def _watch_leader(self) -> None:
         """Measure failover: time from losing sight of a leader to knowing a new one."""
@@ -480,6 +557,7 @@ class Node:
             "watchers": self.feed.count, "digest": self.state.digest(),
             "raft_stats": s["stats"], "gateway_stats": dict(self.gateway.stats),
             "address": {"host": self.cfg.host, "port": self.port},
+            "autoscale": {"enabled": self.autoscale_cfg.enabled, "recent": list(self.scale_log)},
         }
 
     def metrics(self) -> dict[str, Any]:

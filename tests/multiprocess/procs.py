@@ -25,7 +25,8 @@ RAFT = {"heartbeat_ms": 50, "election_timeout_min_ms": 300, "election_timeout_ma
 class ProcCluster:
     """A name server plus `voters` voter processes (and optional edges) on localhost."""
 
-    def __init__(self, tmp: Path, voters: int = 3, edges: int = 0) -> None:
+    def __init__(self, tmp: Path, voters: int = 3, edges: int = 0,
+                 extra: dict[str, Any] | None = None) -> None:
         """Pick ports; nothing runs until `start_all()`."""
         self.tmp = tmp
         self.ids = (["n%d" % (i + 1) for i in range(voters)]
@@ -34,6 +35,7 @@ class ProcCluster:
         self.ns_port = ports[0]
         self.ports = dict(zip(self.ids, ports[1:], strict=True))
         self.voters = voters
+        self.extra = extra or {}      # extra config keys for every voter (e.g. autoscale)
         self.procs: dict[str, subprocess.Popen[bytes]] = {}
         self.ns: subprocess.Popen[bytes] | None = None
         self._logs: list[Any] = []
@@ -64,7 +66,19 @@ class ProcCluster:
             "name_server": {"host": "127.0.0.1", "port": self.ns_port},
             "expected_voters": self.voters, "raft": RAFT, "heartbeat_s": 0.5,
         }
+        if not node_id.startswith("e"):
+            cfg.update(self.extra)
         path = self.tmp / ("%s.json" % node_id)
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+        return path
+
+    def edge_template(self) -> Path:
+        """A config file the launcher starts edge nodes from (id, port, data dir overridden)."""
+        cfg = {"id": "e0", "role": "edge", "host": "127.0.0.1", "bind_host": "127.0.0.1",
+               "port": 1, "data_dir": str(self.data_root / "e0"),
+               "name_server": {"host": "127.0.0.1", "port": self.ns_port},
+               "expected_voters": self.voters, "raft": RAFT, "heartbeat_s": 0.5}
+        path = self.tmp / "edge-template.json"
         path.write_text(json.dumps(cfg), encoding="utf-8")
         return path
 

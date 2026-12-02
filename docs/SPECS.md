@@ -57,6 +57,7 @@ Values marked *tunable* live in config, never in code.
 |---|---|---|
 | Events | only committed entries; every node emits EVENT with log index | Plan 5.2 |
 | Autoscaler | leader starts an edge node after load stays high 20 s, stops one when low | Plan 5.5 |
+| Autoscaler defaults | high 50 (watchers + writes in flight on the busiest voter), low 5, sustain 20 s, cooldown 20 s, at most 3 edges, edge `eN` on port base+N, newest edge stopped first | D30 |
 | Load report | carried in APPEND_REPLY | Plan 7 |
 
 ## Safety invariants (checked by `checker`)
