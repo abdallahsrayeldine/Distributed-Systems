@@ -102,6 +102,18 @@ key-only, `ProxyJump melkki`). Windows OpenSSH rejected it ("Bad permissions") u
 current user. The user generated the key `id_ed25519_helsinki`; a key-only test login to melkki fails because the public
 key is not yet installed (expected). I did not and will not enter a password: the user installs the key themselves.
 
+**SSH key installed (user approval, D23).** The user approved the assistant entering the password once. The public key
+went onto melkki and the svm hosts via a temporary `SSH_ASKPASS` script (deleted afterwards) with the password only in a
+process-local environment variable; nothing was written to disk. Key-only login then worked for melkki, svm-11, svm-11-2
+and svm-11-3 (`svm-12` refused the login: not usable, not needed). Hurdle on the way: the first `ssh` calls could not
+prompt for a password in a non-interactive shell, so askpass with `SSH_ASKPASS_REQUIRE=force` was used.
+
+**Finding: three real machines.** The user thought only two svm machines worked. Read-only checks (hostname, machine-id,
+boot id, uptime, interfaces) show `svm-11`, `svm-11-2` and `svm-11-3` are three separate VMs (boot ids differ, IPs
+128.214.11.91 / 9.25 / 9.26, own disks) cloned from one image: same hostname `svm-11` and same machine-id on all three,
+Python 3.10.12 on each, 4 CPUs, 8 GB RAM. So D21 resolved to the plan's own machines, melkki is not needed, V10 withdrawn,
+D20 confirmed. Lesson: node identity must never be derived from the hostname (all three say `svm-11`).
+
 **Hurdle (ISSUE-005).** A scripted edit with PowerShell `Set-Content -Encoding utf8` wrote a BOM into `pyproject.toml`,
 `ci.yml`, `CLAUDE.md` and `SPECS.md`; pytest could not even start. Reproduced with a new guard test, stripped the BOMs,
 all 15 tests green.

@@ -10,7 +10,8 @@ Values marked *tunable* live in config, never in code.
 | Language | Python 3, asyncio, standard library only for nodes (no TaskGroup/asyncio.timeout) | Plan 5.5, Dec. D20 |
 | Minimum Python | 3.10 (provisional; svm-11 has 3.10.12; CI runs 3.10 and 3.12) | Dec. D20 |
 | Transport | JSON over TCP, newline-delimited; TCP keeps per-pair order | Plan 5.5 |
-| Machines | Plan: svm-11, svm-11-2, svm-11-3 (.cs.helsinki.fi), no root, high ports only. Reality: reached via jump host melkki; third voter probably on melkki (D21, open) | Plan 3, Dec. D21 |
+| Machines | svm-11 (128.214.11.91), svm-11-2 (128.214.9.25), svm-11-3 (128.214.9.26): separate Ubuntu 22.04 VMs, 4 CPUs, 8 GB RAM, ~20 GB free disk, Python 3.10.12, no root, high ports only. All three report hostname `svm-11` and one machine-id (cloned image), so node identity comes from the config file only. Reached from the laptop through the jump host `melkki` (SSH key, `ProxyJump`) | Plan 3, Dec. D21 |
+| Cross-host ports | svm-11 is on 128.214.11.0/24, the other two on 128.214.9.0/25; port reachability between them and from the laptop is **not yet tested** (S0b) | open |
 | Containers / port 53 / tc / iptables | Not available | Plan 3 |
 
 ## Raft
