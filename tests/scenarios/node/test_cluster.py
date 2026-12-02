@@ -262,3 +262,23 @@ def test_write_proposed_on_an_isolated_leader_is_not_confirmed_and_applies_once(
         verify(c)
 
     run(scenario())
+
+
+def test_client_request_ids_reserved_for_the_leader_are_refused_before_the_log(
+        tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            assert leader.raft is not None
+            before = leader.raft.last_index
+            client = c.client("mallory")
+            for rid in ("close:a1", "settle:a1:0"):
+                r = await client.write("DEPOSIT", req_id=rid, user="mallory", amount=1)
+                assert r["ok"] is False and r["code"] == "INVALID"
+            assert leader.raft.last_index == before
+        finally:
+            await c.stop()
+
+    run(scenario())

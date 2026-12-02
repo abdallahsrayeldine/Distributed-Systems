@@ -171,3 +171,39 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_401_restart_with_name_server_down.py
 - Status: fixed
 - Lesson: test failure combinations, not single failures; each demo step passing alone proves little.
+
+## ISSUE-201: a pending pre-vote round survived contact with a live leader
+- Date found / by: 2026-12-02, Raft reviewer
+- Symptom: a follower that had sent pre-vote probes and then accepted APPEND_ENTRIES from a live leader kept `_prevoting`; a late grant started a real election, the term rose and the live leader stepped down (the disruption pre-vote, D26, exists to prevent).
+- Root cause: `_prevoting` was only cleared by `_become_follower`, which a follower at the same term never calls.
+- Fix (commit): accepting APPEND_ENTRIES from the leader of our term clears the pre-vote round.
+- Regression test: tests/regression/test_issue_201_prevote_cancelled_by_live_leader.py
+- Status: fixed
+- Lesson: every path that proves a leader is alive must cancel every election-related state.
+
+## ISSUE-202: a learner redeployed with an empty disk was never re-synced
+- Date found / by: 2026-12-02, Raft reviewer
+- Symptom: after an edge node came back with an empty log, the leader kept sending `prev = 21` and the learner kept rejecting; it stayed at index 0 for ever.
+- Root cause: on a rejection the leader floors `next_index` at `match_index + 1`, and `match_index` only rises.
+- Fix (commit): for learners (never counted in a quorum) the leader lowers `match_index` to the conflict hint. Voters keep the floor; a voter that loses its log is outside the Raft model.
+- Regression test: tests/regression/test_issue_202_learner_with_wiped_log_is_resynced.py
+- Status: fixed
+- Lesson: edge nodes are cattle (the autoscaler starts and stops them), so they must recover from any local state.
+
+## ISSUE-203: no test covered ignoring a stale granted vote
+- Date found / by: 2026-12-02, Raft reviewer (mutation: deleting the `term < self.term` guard left all tests green)
+- Symptom: none in the code, which was correct; the guard was unprotected.
+- Root cause: no test fed a candidate a granted VOTE from an older term.
+- Fix (commit): test added; it fails against the mutant.
+- Regression test: tests/regression/test_issue_203_stale_granted_vote_is_ignored.py
+- Status: fixed
+- Lesson: mutate the safety guards of the election code and see whether any test notices.
+
+## ISSUE-103: the maximum of a proxy bid was public
+- Date found / by: 2026-12-02, lead, reading the builder's contract notes before wiring the dashboard
+- Symptom: `get_auction` listed `value` for every bid and the BID event carried it, so a `MAX_BID` of 40 was visible to every watcher and could always be outbid by one, defeating proxy bidding (plan Section 6).
+- Root cause: CONTRACTS 3.6 said "value" for every bid and the builder followed it literally; the secret nature of the maximum was not in the contract.
+- Fix (commit): `Bid.public()` masks `value` for `MAX_BID`; the BID event does the same. The replicated state keeps the real maximum (settlement needs it), so digests and the checker are unaffected. CONTRACTS 3.6 updated; the CLI shows "hidden".
+- Regression test: tests/regression/test_issue_103_proxy_maximum_is_not_public.py
+- Status: fixed
+- Lesson: when a builder reports a literal reading of the contract, ask whether the literal reading is what the product needs.

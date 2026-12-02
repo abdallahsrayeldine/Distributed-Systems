@@ -549,7 +549,15 @@ class RaftNode:
         # Rejected: jump back using conflict_index (never below what is known to match).
         old = self._next_index[src]
         hint = max(1, int(msg["conflict_index"]))
-        new = max(self._match_index[src] + 1, min(old, hint))
+        if src in self._learners and hint <= self._match_index[src]:
+            # The learner's log is shorter than what it once acknowledged: it lost its disk (an
+            # edge node redeployed empty). Forget the stale progress so it is re-synced. Safe
+            # because learners never count towards a quorum, so commit cannot move back; a merely
+            # stale (reordered) rejection costs one redundant re-send and the next success
+            # restores match_index. Voters keep the floor: a voter losing its log is outside the
+            # Raft model.
+            self._match_index[src] = hint - 1
+        new =max(self._match_index[src] + 1, min(old, hint))
         self._next_index[src] = new
         if new != old:
             self._send_append(src, now_ms)
@@ -606,9 +614,12 @@ class RaftNode:
             self._become_follower(term, now_ms)
         self.leader_id = str(msg["leader_id"])
         self._last_leader_contact = now_ms
+        # A live leader at our term makes any pre-vote round we started pointless; without this a
+        # late grant from a peer that is out of lease would still start an election and depose it.
+        self._prevoting = False
         self._reset_election_timer(now_ms)
 
-        prev = int(msg["prev_log_index"])
+        prev =int(msg["prev_log_index"])
         prev_term = int(msg["prev_log_term"])
         mine = self._log.term_at(prev)
         if mine is None or mine != prev_term:
