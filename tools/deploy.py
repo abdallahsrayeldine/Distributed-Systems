@@ -150,17 +150,22 @@ def cmd_clean(plan: DeployPlan, r: Runner) -> None:
         print("cleaned", m.alias)
 
 
+def collect_data(plan: DeployPlan, dest: str) -> None:
+    """Copy the data directory of every voter from its machine into `dest` (one folder each)."""
+    for m in plan.machines:
+        proc = subprocess.run([*SSH, m.alias, "tar -C ~/bidraft/data -cf - %s" % m.node_id],
+                              capture_output=True, check=False)
+        if proc.returncode != 0:
+            raise SystemExit("could not read the data of %s: %s"
+                             % (m.node_id, proc.stderr.decode(errors="replace")[:200]))
+        with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+            tar.extractall(dest, filter="data")
+
+
 def cmd_check(plan: DeployPlan, r: Runner) -> int:
     """Copy the data directory of every voter to the laptop and run the invariant checker."""
     with tempfile.TemporaryDirectory(prefix="bidraft-check-") as tmp:
-        for m in plan.machines:
-            proc = subprocess.run([*SSH, m.alias, "tar -C ~/bidraft/data -cf - %s" % m.node_id],
-                                  capture_output=True, check=False)
-            if proc.returncode != 0:
-                raise SystemExit("could not read the data of %s: %s"
-                                 % (m.node_id, proc.stderr.decode(errors="replace")[:200]))
-            with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+        collect_data(plan, tmp)
         return subprocess.run([sys.executable, "-m", "bidraft.checker", tmp], cwd=ROOT,
                               check=False).returncode
 
