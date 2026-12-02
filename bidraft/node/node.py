@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 import random
 import signal
 import time
@@ -181,26 +183,15 @@ class Node:
     # ------------------------------------------------------------------ bootstrap
 
     async def _bootstrap(self) -> list[str]:
-        """Find the voter set: from the name server (plan Section 4) or the static peer list."""
+        """Find the voter set: from the name server (plan Section 4) or the static peer list.
+
+        A node that has joined before keeps the voter set in `bootstrap.json`; if the name server
+        does not answer within `bootstrap_wait_s` it starts from that (ISSUE-401). A node that has
+        never joined cannot know its peers and waits for the name server.
+        """
         cfg = self.cfg
         if cfg.name_server is not None:
-            ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
-                            faults=None, logger=self.log.log if self.log else None)
-            self.ns = ns
-            while True:
-                try:
-                    if await ns.register(cfg.id, cfg.role, cfg.host, self.port):
-                        break
-                except (asyncio.TimeoutError, ConnectionError):
-                    pass
-                await asyncio.sleep(0.25)
-            self.registered = True
-            self.ns_state = "ok"
-            records = await ns.wait_for_voters(cfg.expected_voters)
-            self._learn(records)
-            self._tasks.append(asyncio.ensure_future(ns.keep_alive(
-                cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
-            voters = sorted(r["node_id"] for r in records)[:cfg.expected_voters]
+            voters = await self._bootstrap_from_name_server()
         else:
             for pid, p in cfg.peers.items():
                 if pid != cfg.id:
@@ -211,6 +202,75 @@ class Node:
             raise RuntimeError("%s is not among the first %d voters %s" % (
                 cfg.id, cfg.expected_voters, voters))
         return voters
+
+    async def _bootstrap_from_name_server(self) -> list[str]:
+        """Register, wait for the voters, remember them; fall back to the saved set if known."""
+        cfg = self.cfg
+        assert cfg.name_server is not None
+        ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
+                        faults=None, logger=self.log.log if self.log else None)
+        self.ns = ns
+        saved = self._load_bootstrap()
+        # Heartbeats run for the whole life of the node: they also register us later if the name
+        # server was down at start-up.
+        self._tasks.append(asyncio.ensure_future(ns.keep_alive(
+            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
+
+        async def join() -> list[dict[str, Any]]:
+            while not await self._try_register(ns):
+                await asyncio.sleep(0.25)
+            return await ns.wait_for_voters(cfg.expected_voters)
+
+        try:
+            if saved is None:
+                records = await join()
+            else:
+                records = await asyncio.wait_for(join(), cfg.bootstrap_wait_s)
+        except asyncio.TimeoutError:
+            assert saved is not None
+            self._emit("bootstrap_from_saved", voters=saved["voters"])
+            for pid, addr in saved["addrs"].items():
+                self.addrs.setdefault(pid, (str(addr[0]), int(addr[1])))
+            self.roles.update(saved["roles"])
+            self.registered = True   # the name server is optional once the voters are known
+            return list(saved["voters"])
+        self.registered = True
+        self.ns_state = "ok"
+        self._learn(records)
+        voters = sorted(r["node_id"] for r in records)[:cfg.expected_voters]
+        self._save_bootstrap(voters)
+        return voters
+
+    async def _try_register(self, ns: NameClient) -> bool:
+        """One registration attempt; False when the name server cannot be reached."""
+        try:
+            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port)
+        except (asyncio.TimeoutError, ConnectionError):
+            return False
+
+    def _bootstrap_path(self) -> Path:
+        """Where the voter set is remembered."""
+        return Path(self.cfg.data_dir) / "bootstrap.json"
+
+    def _load_bootstrap(self) -> dict[str, Any] | None:
+        """The saved voter set, or None if this node never joined (or the file is unreadable)."""
+        try:
+            raw = json.loads(self._bootstrap_path().read_text(encoding="utf-8"))
+            if isinstance(raw["voters"], list) and isinstance(raw["addrs"], dict):
+                return dict(raw)
+        except (OSError, ValueError, KeyError):
+            pass
+        return None
+
+    def _save_bootstrap(self, voters: list[str]) -> None:
+        """Remember the voter set and the peers' addresses (atomic write)."""
+        data = {"voters": voters,
+                "addrs": {i: list(a) for i, a in self.addrs.items() if i != self.cfg.id},
+                "roles": dict(self.roles)}
+        path = self._bootstrap_path()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
 
     def _start_raft(self, voters: list[str], storage: FileStorage) -> None:
         """Create Raft, the gateway and the leader duties, and start Raft."""

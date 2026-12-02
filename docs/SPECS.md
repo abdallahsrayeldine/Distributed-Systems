@@ -69,3 +69,11 @@ Values marked *tunable* live in config, never in code.
 
 ## Observability
 Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every injected fault is logged.
+
+## Node process
+- Config: JSON per node (`bidraft/node/config.py`); identity from `id`, never the hostname. Defaults: tick 10 ms, commit timeout 5 s, name-server heartbeat 2 s, `bootstrap_wait_s` 3 s, increment 1.
+- Files in `data_dir`: `meta.json`, `log.jsonl` (Raft), `events.jsonl` (structured log with `commit` lines), `bootstrap.json` (voter set and peer addresses of the last successful join).
+- Voter set = the first `expected_voters` ids registered as `voter` (sorted), identical on every node.
+- Leader duties run every 50 ms; a CLOSE/SETTLE proposal is not repeated for 2 s.
+- QUERY `what`: `auctions`, `auction`, `balance`, `balances`, `digest` (all answered from the node's applied state, with `applied`).
+

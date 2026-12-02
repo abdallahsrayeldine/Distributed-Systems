@@ -39,6 +39,7 @@ class NodeConfig:
     tick_ms: int = 10
     commit_timeout_s: float = 5.0
     heartbeat_s: float = 2.0         # name-server heartbeat period
+    bootstrap_wait_s: float = 3.0    # a node that joined before waits this long for the name server
     seed: int | None = None
 
     def __post_init__(self) -> None:

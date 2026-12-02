@@ -162,3 +162,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_308_percentile_rank.py
 - Status: fixed
 - Lesson: the p50/p95 numbers in RESULTS.md must be computable exactly.
+
+## ISSUE-401: a node restarted while the name server is down never started
+- Date found / by: 2026-12-02, multiprocess test (kill the name server, kill the leader, restart the leader)
+- Symptom: the restarted node waited for the name server for ever and never rejoined, so the "name server stopped" and "leader killed" demo steps could not be combined.
+- Root cause: start-up always took the voter list from the name server; nothing was remembered from the previous run.
+- Fix (commit): after a successful join the node saves the voter set and addresses in `<data_dir>/bootstrap.json`; on a restart it waits `bootstrap_wait_s` (3 s) for the name server and then uses the saved set. A node that never joined still waits, because it cannot know its peers. Heartbeats to the name server run for the whole life of the node, so it registers when the name server returns.
+- Regression test: tests/regression/test_issue_401_restart_with_name_server_down.py
+- Status: fixed
+- Lesson: test failure combinations, not single failures; each demo step passing alone proves little.
