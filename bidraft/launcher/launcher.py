@@ -86,6 +86,11 @@ class Launcher:
         return out
 
 
+def _log(event: str, /, **fields: Any) -> None:
+    """Print server problems (handler errors, malformed lines) to the launcher output file."""
+    print(event, fields, flush=True)
+
+
 class LauncherServer:
     """Serves launcher messages over the JSON transport."""
 
@@ -95,7 +100,7 @@ class LauncherServer:
         self.launcher = launcher
         self.node_id = node_id
         self._seq = 0
-        self._server = MessageServer(host, port, self._handle)
+        self._server = MessageServer(host, port, self._handle, logger=_log)
 
     @property
     def bound_port(self) -> int:

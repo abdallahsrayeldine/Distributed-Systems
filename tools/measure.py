@@ -78,9 +78,9 @@ def cmd_fanout(plan: DeployPlan, args: argparse.Namespace) -> None:
                 m = plan.edge_machine(n)
                 ctl(plan, m.alias, "start-edge", "e%d" % n, str(plan.edge_port(n)))
             time.sleep(12)                       # edges register and catch up
-        r = loadgen(plan, "watch", "--nodes", nodes, "--watchers", str(args.watchers),
-                    "--workers", str(args.workers), "--duration", str(args.duration),
-                    "--entry", "n1,n2,n3")
+        r = loadgen(plan, "--entry", "n1,n2,n3", "watch", "--nodes", nodes,
+                    "--watchers", str(args.watchers), "--workers", str(args.workers),
+                    "--duration", str(args.duration))
         r["label"] = label
         rows.append(r)
     for n in (1, 2, 3):
