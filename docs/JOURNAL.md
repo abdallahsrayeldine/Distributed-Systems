@@ -1,0 +1,59 @@
+# Project journal
+
+Chronological record of what happened, what we tried, what broke, how it was fixed and why.
+Newest entries at the bottom. Updated in the same commit as the change it describes.
+See also: `DECISIONS.md`, `DEVIATIONS.md`, `ISSUES.md`, `SPECS.md`.
+
+## 2026-12-02: Phase 0 (understand and discover)
+
+**Input.** The approved design plan (12 pages, revised 1 Dec 2026) plus a detailed engineering brief
+(role, phases, priorities, demo interfaces, git rules, asking protocol).
+
+**Starting state.** Local repo had no commits; remote `origin` (`abdallahsrayeldine/Distributed-Systems`)
+had no commits either (`git ls-remote origin` returned nothing), so the first push cannot diverge.
+Local tools: Python 3.12.10, OpenSSH client, Git Credential Manager. Not installed: `gh`, Node.
+
+**Plan summary confirmed.** Three-voter Raft auction service, deterministic state machine, proxy
+bidding, anti-sniping, idempotent requests, SRV-style name server, edge nodes with autoscaler,
+fault layer, checker, CLI and web dashboard. (Twelve-bullet summary given in chat.)
+
+**Advisor input.** Consulted before proposing anything. Points taken:
+- check the remote before the first commit (done; empty);
+- do not ask for facts already known (repo URL, username);
+- report schedule, name-server priority, launcher messages and the missing fallback price as conflicts;
+- avoid Python 3.9+ features until the svm version is known;
+- recommend a no-build dashboard because Node is not installed.
+
+**Tool discovery.** Enabled: Python Playwright via `pip --user` (screenshots/UI tests), web research,
+`dataviz` skill. Rejected for now: Playwright MCP and Context7 MCP (need `npx`/Node), GitHub CLI
+(plain `git` over HTTPS works). A frontend-design skill is to be fetched from Anthropic's public
+skills repo and its exact name verified first.
+
+**Questions asked and answered.** See `DECISIONS.md` D01-D09. Noteworthy: the commit email given by
+the user differs by one letter from the one on file for the account; the user explicitly confirmed
+`srayeldine@gmail.com`.
+
+**Conflict noted (ISSUE-001).** A harness reminder asked for a `Co-Authored-By: Claude` trailer; the
+brief forbids Claude attribution. The user's instruction wins; attribution is disabled and tested.
+
+**Plan mode.** The plan was first rejected with a request to add: a full written record of the
+project, tests for every unit and feature, and CI guardrails with a regression test per issue.
+Added as D13/D14 and approved on the second attempt.
+
+**Done in this session after approval.** Repo-local git identity set (global config untouched);
+created `docs/` records (DECISIONS, DEVIATIONS, ISSUES, SPECS, REFERENCES, JOURNAL).
+
+**Attribution setting verified.** A delegated docs check confirmed `attribution` (object with `commit` and `pr`)
+is current and `includeCoAuthoredBy` is deprecated. We use `{"attribution": {"commit": "", "pr": ""}}`, which
+works on every version (the boolean `false` form needs a recent build and would make an older one skip the
+whole settings file). Project-level `.claude/settings.json` is honoured; a local settings file would override it.
+
+**Scaffold built (first slice).** `.gitignore`, `pyproject.toml`, `Makefile`, GitHub Actions CI
+(lint+types, tests on Python 3.8 and 3.12, multiprocess smoke job, non-blocking dashboard UI job),
+pre-push hook installer, README, and the guard tests: module docstrings, package READMEs, required records,
+issue-to-regression-test link, secret scan. Local venv in `.venv/` (ignored). Result: ruff, mypy and 9 tests green.
+
+**Hurdle (ISSUE-002).** mypy refused `python_version = "3.8"`. Removed the pin; ruff and the 3.8 CI job guard
+compatibility. Regression test added.
+
+**Next.** First commit and push, show the author check, then write `docs/IMPLEMENTATION_PLAN.md` and stop for approval.

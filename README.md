@@ -1,0 +1,46 @@
+# BidRaft
+
+A replicated online auction service built on our own Raft implementation
+(Distributed Systems, University of Helsinki, Group 25).
+Sellers create auctions with a deadline, bidders place bids (or a maximum for automatic
+bidding), watchers follow auctions live. All servers agree on the order of every bid; there
+is exactly one winner, charged exactly once, even if a server crashes mid-auction.
+
+> Status: scaffolding. The design plan is the specification; see `docs/`.
+
+## Architecture (target)
+
+```mermaid
+flowchart LR
+  U[Users: CLI and dashboard] -->|1 lookup| DNS[Name server]
+  U -->|2 request| L
+  subgraph Raft group: svm-11, svm-11-2, svm-11-3
+    L[Leader] --> F1[Follower]
+    L --> F2[Follower]
+  end
+  E[Edge nodes: copy log, no vote] -->|3 forward bids| L
+  L -->|4 log and events| E
+  L -.register, heartbeat.-> DNS
+```
+
+## Repository map
+| Path | What it is |
+|---|---|
+| `bidraft/` | The system: one sub-package per component, each with its own README (added with the component) |
+| `tests/` | `unit/`, `scenarios/` (simulated network), `regression/` (one test per issue), `hygiene/` (repo guards), `multiprocess/`, `ui/` |
+| `docs/` | Project record: `DECISIONS`, `DEVIATIONS`, `ISSUES`, `JOURNAL`, `SPECS`, `REFERENCES` (more added as we go) |
+| `tools/` | Developer tooling (git hook installer) |
+| `.github/workflows/ci.yml` | CI guardrails run on every push |
+
+## Quickstart
+```
+python -m pip install -e ".[dev]"
+make test      # unit, regression, hygiene, scenarios
+make ci        # same checks as GitHub Actions
+make hooks     # pre-push hook that runs the fast tests
+```
+
+## Working rules
+- Every change comes with tests; every bug gets an entry in `docs/ISSUES.md` and a regression test.
+- Anything that differs from the approved plan is written in `docs/DEVIATIONS.md`.
+- Nodes use only the Python standard library.

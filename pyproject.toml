@@ -1,0 +1,44 @@
+[project]
+name = "bidraft"
+version = "0.0.1"
+description = "BidRaft: a replicated online auction service on Raft (Group 25, Distributed Systems, University of Helsinki)"
+requires-python = ">=3.8"
+# Nodes use only the standard library on purpose (see docs/SPECS.md).
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pytest-cov", "ruff", "mypy"]
+ui = ["playwright"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "unit: fast tests of a single module",
+    "scenario: simulated-network scenarios and invariant checks",
+    "multiprocess: real processes on localhost ports",
+    "ui: browser tests of the dashboard (Playwright)",
+    "regression: one test per entry in docs/ISSUES.md",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+
+[tool.mypy]
+# No python_version here: current mypy refuses 3.8 as a target. 3.8 compatibility of the
+# syntax is enforced by ruff (target-version py38) and by the 3.8 job in CI. (ISSUE-002)
+warn_unused_ignores = true
+check_untyped_defs = true
+files = ["bidraft"]
+
+[tool.coverage.run]
+source = ["bidraft"]
+branch = true
+
+[tool.coverage.report]
+# Raised as the code base grows; CI fails below this.
+fail_under = 0

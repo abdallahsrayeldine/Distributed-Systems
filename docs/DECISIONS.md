@@ -1,0 +1,22 @@
+# Decisions
+
+Every decision that changes behaviour, architecture, the demo or the grade.
+Format: date, question, choice, reason. Later entries never rewrite earlier ones;
+a reversed decision gets a new row that points to the old one.
+
+| # | Date | Question | Choice | Reason |
+|---|---|---|---|---|
+| D01 | 2026-12-02 | Demo date | Not binding for now; ask again before fixing the P0/P1 cut | User: "we have plenty of time" |
+| D02 | 2026-12-02 | How do we reach the svm machines? | University SSH credentials, provided later. Key-based login set up by the user; the assistant never types or stores a password | Security; credentials stay with the user |
+| D03 | 2026-12-02 | Python target on the svm machines | Python 3.8 and the standard library only until we have checked `python3 --version` and `pip install --user --dry-run` there. No `asyncio.TaskGroup`, `asyncio.timeout`, `match`, dataclass `slots` | The svm version is unknown; local Python is 3.12.10 |
+| D04 | 2026-12-02 | Git identity | Repo-local config: `user.name=abdallahsrayeldine`, `user.email=srayeldine@gmail.com`. Global config untouched | User confirmed this email (it differs by one letter from the account email Claude Code had on file; it must match the email linked on GitHub) |
+| D05 | 2026-12-02 | Commit attribution | No Claude trailer, no "Generated with" line; disabled in `.claude/settings.json` | Brief: everything is pushed as the user |
+| D06 | 2026-12-02 | Process control for kill/restart | Per-machine launcher (small stdlib supervisor on each svm, started by hand once). It also serves START_EDGE/STOP_EDGE | Most reliable on a no-root machine; reuses the autoscaler's mechanism |
+| D07 | 2026-12-02 | Name server protocol | JSON `LOOKUP` returning SRV-style records (priority, weight, port, target, TTL). Not the DNS wire protocol | Standard library only; wire format adds days and nothing to the Raft story. Described honestly as "SRV-style" |
+| D08 | 2026-12-02 | Dashboard stack and host | Python asyncio backend + plain HTML/JS, SSE or WebSocket, no npm, running on the laptop | No Node on the laptop, no build step, no SSH tunnel if svm ports are reachable |
+| D09 | 2026-12-02 | Price paid by the next-highest bidder when the winner cannot pay | Their own highest standing price | Plan is silent; this mirrors eBay's second-chance offer and is simple and deterministic |
+| D10 | 2026-12-02 | Name server priority | Moved from P1 to P0 | Raft bootstrap and demo step 1 depend on it; static peer list in the config stays as fallback |
+| D11 | 2026-12-02 | Defaults | Bid increment 1; unit "credits"; demo auctions 90-120 s; username-only identity | Short auctions make closing and anti-sniping visible; reversible |
+| D12 | 2026-12-02 | Branching | Commit straight to `main`, tag demo-ready points; `main` must always run | One main builder; CI is the guardrail |
+| D13 | 2026-12-02 | Tests and CI | Tests for every module and feature; every issue gets a regression test named after its ID; GitHub Actions pipeline plus `make ci` and a pre-push hook | User request: never repeat a mistake |
+| D14 | 2026-12-02 | Project record | `JOURNAL`, `SPECS`, `DEVIATIONS`, `ISSUES`, `DECISIONS`, `REFERENCES` kept in `docs/` and updated in the same commit as the change | User request: record everything |

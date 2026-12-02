@@ -1,0 +1,68 @@
+# Specs in use
+
+Every concrete value or rule the implementation relies on, with its source.
+"Plan" = the approved design plan (1 Dec 2026). "Dec." = `DECISIONS.md`.
+Values marked *tunable* live in config, never in code.
+
+## Runtime
+| Spec | Value | Source |
+|---|---|---|
+| Language | Python 3, asyncio, standard library only for nodes | Plan 5.5, Dec. D03 |
+| Minimum Python | 3.8 until the svm version is checked (CI also runs 3.12) | Dec. D03 |
+| Transport | JSON over TCP, newline-delimited; TCP keeps per-pair order | Plan 5.5 |
+| Machines | svm-11, svm-11-2, svm-11-3 (.cs.helsinki.fi), no root, high ports only | Plan 3 |
+| Containers / port 53 / tc / iptables | Not available | Plan 3 |
+
+## Raft
+| Spec | Value | Source |
+|---|---|---|
+| Voters | 3 (4 and 5 for scaling runs, set at start-up) | Plan 1, 8 |
+| Heartbeat | 100 ms, *tunable* | Plan 5.1 |
+| Election timeout | random 500-1000 ms, *tunable* | Plan 5.1 |
+| Persistence | term, vote and log written to disk before replying | Plan 5.1, Raft paper Fig. 2 |
+| Votes | one per term, only for an up-to-date candidate | Plan 5.1 |
+| New leader | appends a no-op entry first; commits only current-term entries by counting replicas (Raft 5.4.2) | Plan 5.1 |
+| Log compaction | none | Plan 5.1 |
+| Election | Raft only; Bully removed | Plan 1, 7 |
+
+## Naming
+| Spec | Value | Source |
+|---|---|---|
+| Name server | one process, high port | Plan 4 |
+| Record | SRV-style: role (voter/edge), target address, port, priority, weight, TTL | Plan 4, Dec. D07 |
+| TTL | at most 60 s | Plan 4 |
+| Heartbeat | every few seconds (default 5 s, *tunable*); removed after 3 missed | Plan 4 |
+| Bootstrap | wait until 3 voters are listed, then start Raft | Plan 4 |
+| Leader lookup | not provided; followers answer `NOT_LEADER` + leader address | Plan 4 |
+
+## Auction rules
+| Spec | Value | Source |
+|---|---|---|
+| Valid bid | auction open and amount >= current price + increment | Plan 5.2 |
+| Increment | 1 credit, *tunable* per auction | Dec. D11 |
+| Proxy bid price | one increment above the second-highest maximum, never above the winner's maximum | Plan 5.2 |
+| Anti-sniping | bid within the last 60 s resets remaining time to 60 s, unlimited | Plan 5.3 |
+| Closing | leader appends CLOSE when its clock passes the deadline; new leader first closes overdue auctions | Plan 5.3 |
+| Log time | never goes backwards after failover | Plan 5.3 |
+| Money | no reservation; SETTLE after CLOSE; payment id makes it idempotent | Plan 2, 5.2 |
+| Fallback | winner cannot pay: next-highest bidder, paying their own highest standing price | Plan 5.2, Dec. D09 |
+| Idempotency | unique request id, leader remembers the answer | Plan 5.2 |
+| Demo auction length | 90-120 s | Dec. D11 |
+
+## Live feed and scaling
+| Spec | Value | Source |
+|---|---|---|
+| Events | only committed entries; every node emits EVENT with log index | Plan 5.2 |
+| Autoscaler | leader starts an edge node after load stays high 20 s, stops one when low | Plan 5.5 |
+| Load report | carried in APPEND_REPLY | Plan 7 |
+
+## Safety invariants (checked by `checker`)
+1. All nodes apply the same committed entries in the same order.
+2. No bid is accepted after its auction's CLOSE entry.
+3. Each closed auction has exactly one winner, identical everywhere.
+4. The winner is charged exactly once.
+5. A bid confirmed to a user is never lost while a majority survives.
+6. A minority partition never commits anything.
+
+## Observability
+Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every injected fault is logged.
