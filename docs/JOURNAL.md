@@ -125,7 +125,7 @@ state-machine rules, Raft core API (pre-vote, check-quorum, learners), transport
 interfaces. A multi-agent workflow builds three components in parallel against it (state machine; Raft core + deterministic
 simulator; transport/faults/obs/metrics), then two independent adversarial reviewers per component try to break it,
 then a fixer reproduces each real finding with a failing regression test before fixing it. In the meantime the lead wrote
-`bidraft/messages.py` (all 26 wire messages, generated `docs/PROTOCOL.md`, V11 QUERY) and fetched the frontend-design
+`bidraft/messages.py` (all 25 wire messages, generated `docs/PROTOCOL.md`, V11 QUERY) and fetched the frontend-design
 skill's principles (REFERENCES.md) for the dashboard.
 
 **Hurdle (ISSUE-005).** A scripted edit with PowerShell `Set-Content -Encoding utf8` wrote a BOM into `pyproject.toml`,
