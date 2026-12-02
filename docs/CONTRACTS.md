@@ -232,3 +232,43 @@ class counter, is logged. `STATUS`-type introspection: `layer.describe() -> dict
 ## 7. Ownership of directories while building
 Each component writes only to its own folder and `tests/<kind>/<component>/`; shared files
 (`pyproject.toml`, `docs/*`, `Makefile`, CI) are changed by the lead only.
+
+## 8. Node process, gateway, feed (integration layer, written by the lead)
+
+`python -m bidraft.node --config <file>`; `bidraft/node/` wires transport, Raft, state machine, gateway, feed, faults,
+metrics, observability and the name-server client. Config (JSON): `id`, `role` (`voter` or `edge`), `host` (advertised),
+`port`, `data_dir`, `name_server` (`{"host","port"}` or null), `peers` (static `{"id": {"host","port"}}` fallback),
+`expected_voters` (default 3), `increment` (default 1), `raft` (tunables: heartbeat_ms, election_timeout_min_ms,
+election_timeout_max_ms), `tick_ms` (default 10).
+
+**Start-up (plan Section 4).** Register with the name server and wait until `expected_voters` voters are listed (or use
+`peers`); start Raft with that voter list (an edge node starts as a learner and registers as `edge`); re-register via
+`NameClient.keep_alive`. If the name server is unreachable *after* start-up the node keeps running.
+
+**Gateway.** `CREATE_AUCTION`, `DEPOSIT`, `PLACE_BID` are write requests.
+- Non-leader voter: `NOT_LEADER` with `leader` = `{id,host,port}` from the voter list (or null).
+- Edge node: forwards to the known leader over `PeerClient.request` and relays the `RESULT`/`NOT_LEADER`.
+- Leader: if `state.requests` already holds the `req_id`, answer with the stored result (no new entry); else
+  `propose(entry_type, data, req_id)` and answer with `RESULT {ok, code, data, index}` when that index is applied;
+  if leadership is lost first, answer `NOT_LEADER`; after 5 s without commit answer `RESULT {ok:false, code:"TIMEOUT"}`
+  (the client resends the same `req_id`, which is safe). A leader that has not yet committed an entry of its own term
+  answers `NOT_READY`-flavoured `NOT_LEADER` so clients retry.
+- Entry mapping: `CREATE_AUCTION` -> entry `CREATE_AUCTION` (adds the node's default `increment` when absent);
+  `DEPOSIT` -> `DEPOSIT`; `PLACE_BID` with `amount` -> `BID`, with `max` -> `MAX_BID`.
+
+**Leader duties** (every ~50 ms, only while leader and the term's first entry is committed): for each
+`state.auctions_due(now)` propose `CLOSE` with `req_id = "close:<aid>"`; for each `state.pending_settlements()` propose
+`SETTLE` with `req_id = "settle:<aid>:<attempt>"` and `payment_id = "pay-<aid>-<attempt>"`. Pending proposals are
+remembered so the same CLOSE/SETTLE is not appended every tick; the state machine deduplicates anyway.
+
+**Reads and feed.** `QUERY` (`what` = `auctions` | `auction` | `balance`) and `STATUS`, `LOG_TAIL`, `METRICS` are answered
+by any node from its own applied state. `SUBSCRIBE {auction_id | "*", since}` keeps the connection open: the node first
+replays buffered events with `index > since`, then sends every new committed event as `EVENT {index, event}` (the same
+`index` on every node, so watchers order and de-duplicate by it). Events come only from applied entries (committed).
+
+**STATUS reply** (`RESULT.data`): `{node_id, role, term, leader, commit, applied, last_index, load, ready, voters,
+learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>}`.
+`ready` = registered (if a name server is used) and caught up with the leader's commit index. **METRICS**:
+`{bid_latency_ms: {p50, p95, max, count}, commits_per_s, failover_ms, bids_total}`. **LOG_TAIL**: `{entries: [...]}`.
+**Local files** under `data_dir`: `meta.json`, `log.jsonl` (Raft storage), `events.jsonl` (structured log with `commit`
+events for the checker). Clients that confirm a bid to a user append `{req_id,index}` to `confirmed.jsonl`.

@@ -51,8 +51,8 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Symptom: `ssh host 'pkill -f porttest.py; rm ...'` exited 255 and the `rm` never ran, leaving files behind.
 - Root cause: the remote shell's command line contains the pattern, so `pkill -f` matched and killed the shell itself.
 - Fix (commit): cleanup redone without `pkill -f`. Design consequence: the per-machine launcher must find node processes by **pidfile** (and verify the command line of that pid), never by pattern matching.
-- Regression test: n/a for the one-off cleanup; the guard is the launcher test `tests/unit/launcher/test_kill_by_pidfile.py` (due in S7)
-- Status: wontfix (one-off operational slip; the real guard lands with the launcher in S7, tracked in IMPLEMENTATION_PLAN S7)
+- Regression test: tests/unit/launcher/test_kill_by_pidfile.py::test_killing_one_node_leaves_an_identically_started_node_alone (plus `test_a_recycled_pid_is_never_signalled`, Linux only)
+- Status: wontfix (the one-off slip itself; the guard exists in the launcher tests: pidfile-based stop, identical command lines, recycled pids. Not named test_issue_006 because it is a design guard, not a bug in shipped code)
 - Lesson: never match processes by name on shared machines; also never kill by pattern when other students' processes exist on the same host.
 
 ## ISSUE-005: UTF-8 BOM written by PowerShell broke pyproject.toml
