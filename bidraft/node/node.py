@@ -128,6 +128,19 @@ class Node:
             self.addrs[r["node_id"]] = (str(r["host"]), int(r["port"]))
             self.roles[r["node_id"]] = str(r["role"])
 
+    def learn_lookup(self, records: list[dict[str, Any]]) -> None:
+        """Apply a full name-server lookup: learn the records and forget edge nodes that left.
+
+        Voters are never forgotten (the saved voter set must survive a name-server gap); an
+        edge that is no longer listed stops being a learner (ISSUE-414).
+        """
+        self._learn(records)
+        alive = {str(r["node_id"]) for r in records}
+        for gone in self._edge_ids():
+            if gone not in alive:
+                self.roles.pop(gone, None)
+                self.addrs.pop(gone, None)
+
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
@@ -230,6 +243,11 @@ class Node:
                         faults=None, logger=self.log.log if self.log else None)
         self.ns = ns
         saved = self._load_bootstrap()
+        if saved is not None and len(saved["voters"]) != cfg.expected_voters:
+            # a set from a cluster of another size (ISSUE-412): never start from it
+            self._emit("saved_voter_set_ignored", saved=saved["voters"],
+                       expected=cfg.expected_voters)
+            saved = None
         # Heartbeats run for the whole life of the node: they also register us later if the name
         # server was down at start-up.
         self._tasks.append(asyncio.ensure_future(ns.keep_alive(
@@ -451,7 +469,7 @@ class Node:
         assert self.ns is not None
         while not self.stop_event.is_set():
             try:
-                self._learn(await self.ns.lookup())
+                self.learn_lookup(await self.ns.lookup())
                 self.ns_state = "ok"
             except (asyncio.TimeoutError, ConnectionError):
                 self.ns_state = "down"

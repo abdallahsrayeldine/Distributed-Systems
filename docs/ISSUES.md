@@ -297,3 +297,156 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_409_redirect_test_assumed_a_stable_leader.py
 - Status: fixed
 - Lesson: a value read from a live cluster is stale the moment it is read; assert on properties that hold whoever leads.
+
+## ISSUE-410: the demo's checker step aborted on "file changed as we read it"
+- Date found / by: 2026-12-02, lead, first rehearsal of `tools/demo.py` on the svm machines (it stopped right after the `kill` step)
+- Symptom: `could not read the data of n1: tar: n1/events.jsonl: file changed as we read it` and the run ended without a result table.
+- Root cause: the checker copies each voter's data directory with `tar` while the node is running; `tar` exits with status 1 when a file grows during the copy. The tool treated every non-zero status as fatal.
+- Fix (commit): `tar_failed()` accepts status 0 and 1 (with data) and fails on 2 and above or an empty archive. The checker already tolerates a partly written last line (ISSUE-306).
+- Regression test: tests/regression/test_issue_410_checker_copy_tolerates_files_changing.py
+- Status: fixed
+- Lesson: a rehearsal on the real machines finds what the localhost scenario cannot (live files, real ssh); the steps stay the same code, only the hooks differ.
+
+## ISSUE-411: the demo's payment check was disturbed by auctions left over from an earlier run
+- Date found / by: 2026-12-02, lead, second rehearsal on the svm machines (`close` failed: "bob was not charged once"; the cluster was correct)
+- Symptom: a run started a minute after the previous one failed its `close` step; the other steps passed.
+- Root cause: the step compares the buyer's and seller's balances before and after, assuming nobody else pays or is paid meanwhile. The previous run's last auction (same users) closed during the check.
+- Fix (commit): the buyer and the seller of the checked auction are fresh users per run. The `edges` step also cancels its drain tasks (it printed "Task was destroyed but it is pending").
+- Regression test: tests/regression/test_issue_411_demo_close_step_disturbed_by_earlier_run.py
+- Status: fixed
+- Lesson: exact-balance checks need users nobody else touches; back-to-back rehearsals are part of the test (the plan requires the demo to run twice).
+
+## ISSUE-412: a node restarted for a bigger cluster started from its old, smaller voter set
+- Date found / by: 2026-12-02, lead, first 5-voter deployment on the svm machines (status showed `voters [n1,n2,n3]` on n1 and n2 but `[n1..n5]` on n3, n4, n5; n4 and n5 stayed at commit 0 without a leader)
+- Symptom: two different voter sets in one cluster. This is unsafe in Raft (two disjoint majorities are possible) and the new voters never joined.
+- Root cause: `bootstrap.json` (ISSUE-401) from the earlier 3-voter run was used whenever the name server did not return `expected_voters` voters within `bootstrap_wait_s` (3 s). n1 and n2 started before n4 and n5 had registered.
+- Fix (commit): a saved voter set is used only if its size equals `expected_voters`; otherwise it is ignored (event `saved_voter_set_ignored`) and the node waits for the name server.
+- Regression test: tests/regression/test_issue_412_saved_voter_set_must_match_expected_voters.py
+- Status: fixed
+- Lesson: a cache that replaces an authority must be checked against the configuration it was taken under. Changing the voter count still means a fresh deployment (data directories of the old size are wiped by `deploy.py clean`), not a live reconfiguration (that is the P2 item).
+
+## ISSUE-413: lint failed in CI only, because import sorting depended on a local folder
+- Date found / by: 2026-12-02, lead, from the CI log of the `feat/demo` branch (`lint-and-types`: I001 in `tools/demo.py`)
+- Symptom: ruff was clean locally and failed on the Linux runner on the same file.
+- Root cause: `from deploy import collect_data` made ruff guess whether `deploy` is first- or third-party; the generated (git-ignored) `deploy/` folder exists on the laptop but not on the runner, so the guess, and the required sort order, differed.
+- Fix (commit): `from tools.deploy import collect_data` and no extra `sys.path` entry.
+- Regression test: tests/regression/test_issue_413_lint_must_not_depend_on_local_folders.py
+- Status: fixed
+- Lesson: results that depend on untracked local files are not reproducible; the fresh-clone gate (ci-gate-fresh-venv) should also run from a fresh checkout, not only a fresh venv.
+
+## ISSUE-414: edge nodes that died stayed learners of the leader forever
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: after an edge node was stopped, the leader kept it in its learner set (and its load report), kept replicating to it and counted it when deciding how many edges to run.
+- Root cause: the refresh loop only ever added learners from the name-server lookup; nothing removed those that had left it. `RaftNode.remove_learner` also left the node's entry in `peer_load`.
+- Fix (commit): `Node.learn_lookup(records)` forgets edges absent from the lookup; `remove_learner` also clears `peer_load`.
+- Regression test: tests/regression/test_issue_414_dead_edge_nodes_stay_learners_forever.py
+- Status: fixed
+- Lesson: every "add on discovery" path needs a matching "remove on disappearance" path, tested.
+
+## ISSUE-415: the launcher used the node id as a path component without checking it
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: a request such as `spawn ../x` or an id with spaces or a slash made the launcher build a config, pid and data path outside its folders.
+- Root cause: spawn, kill, restart, start-edge and stop-edge accepted any string as `node_id`.
+- Fix (commit): `NODE_ID_RE` (a letter or digit, then up to 31 letters, digits, `_` or `-`) checked with `fullmatch` in `valid_node_id`; the five commands answer `{"ok": false, "code": "INVALID"}` otherwise.
+- Regression test: tests/regression/test_issue_415_launcher_node_id_is_a_path_component.py
+- Status: fixed
+- Lesson: input from a socket is untrusted even on a course machine; validate names before they become paths.
+
+## ISSUE-416: `deploy.py down` put names from a launcher reply into a shell command unquoted
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: a node name such as `n1; touch x` in the LIST reply would have run on the machine over ssh.
+- Root cause: `ctl()` joined its arguments with spaces and `down` did not filter the names.
+- Fix (commit): `ctl()` quotes every argument with `shlex.quote`; `down` uses only names accepted by `valid_node_id` (`safe_names`).
+- Regression test: tests/regression/test_issue_416_deploy_quotes_remote_arguments.py
+- Status: fixed
+- Lesson: anything that crosses into a remote shell is quoted at the single place the command is built.
+
+## ISSUE-417: a closed live-feed connection gave its slot back twice
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: after one client disconnected the stream counter was -1, so one client more than the cap (32) was accepted, and every later disconnect widened the gap.
+- Root cause: `release()` (the `on_close` hook of the response) and the `finally` of `_event_stream` both decremented `_streams`.
+- Fix (commit): only `release()` gives the slot back; the generator's `finally` just unsubscribes (idempotent).
+- Regression test: tests/regression/test_issue_417_sse_stream_counter_released_twice.py
+- Status: fixed
+- Lesson: one owner per resource; when two cleanup paths exist, one must be the owner and the other must not touch the counter.
+
+## ISSUE-418: the dashboard's name patterns accepted a trailing newline
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: a user name `alice\n` passed validation and was forwarded to the cluster.
+- Root cause: patterns written `^...$` and used with `re.match`; `$` also matches before a final newline.
+- Fix (commit): `fullmatch` everywhere in `bidraft/dashboard/validate.py`.
+- Regression test: tests/regression/test_issue_418_dashboard_names_accept_a_trailing_newline.py
+- Status: fixed
+- Lesson: validate with `fullmatch`; `$` is not "end of string" in Python.
+
+## ISSUE-419: a failed demo step left nodes down, a partition in place or the name server stopped
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: after an assertion failed inside `kill`, `partition`, `nsdown` or `quorum`, the next step (with `--keep-going`) or the next rehearsal started on a damaged cluster; the `kill` step also recorded the killed node only at its very end.
+- Root cause: each step undid its injected failure only on its success path.
+- Fix (commit): the steps record what they break in the environment (`down`, `faulted`, `ns_down`) through `kill_node` / `spawn_node`; `run_steps` calls `restore()` after a failed step and at the end of the run (starts nodes, starts the name server, heals faults; best effort, reported not raised).
+- Regression test: tests/regression/test_issue_419_failed_demo_step_leaves_cluster_damaged.py
+- Status: fixed
+- Lesson: whoever injects a failure registers its undo in one place that the runner owns.
+
+## ISSUE-420: the edges step passed on an old autoscaler entry
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: with an earlier successful edge start still in STATUS `recent` (the last ten actions), the step passed without its own load having caused anything.
+- Root cause: the step accepted any successful `start` entry.
+- Fix (commit): the step takes the set of (time, edge) starts before opening its watchers and passes only on a start that is not in that set (`started_edges`).
+- Regression test: tests/regression/test_issue_420_edge_step_passed_on_old_autoscaler_entries.py
+- Status: fixed
+- Lesson: a check that can already be true before the action is not a check; take a baseline.
+
+## ISSUE-421: the kill step checked the payment of a seller shared by every run
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: the exact balance check of the seller "kurt" could fail in a second rehearsal when an auction of the first run settled during the second.
+- Root cause: the same cause as ISSUE-411, in the one step that had not been changed: a fixed seller name.
+- Fix (commit): `fresh_user(env, "kurt")` gives a name with a per-run tag.
+- Regression test: tests/regression/test_issue_421_kill_step_used_one_seller_in_every_run.py
+- Status: fixed
+- Lesson: when a bug class is fixed in one place, search for the others (grep for fixed user names in the steps).
+
+## ISSUE-422: throughput counted failed requests
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: `committed_per_s` of the load generator included timeouts and UNAVAILABLE replies, so it overstated throughput exactly when the cluster struggled.
+- Root cause: it divided the number of latency samples (one per reply) by the time.
+- Fix (commit): it counts replies that carry a log index (accepted bids and bids the state machine refused, which are committed; timeouts and UNAVAILABLE have none). The earlier numbers in RESULTS.md came from runs without failures, where the two counts are equal.
+- Regression test: tests/regression/test_issue_422_throughput_counted_failed_requests.py
+- Status: fixed
+- Lesson: name a metric for what it measures and count exactly that.
+
+## ISSUE-423: a failover probe acknowledged by the dying leader counted as the recovery
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: the measured outage could be near zero if a probe started while the kill command was still in flight and the old leader acknowledged it.
+- Root cause: probes qualified if they started after the time taken before the kill command was sent.
+- Fix (commit): a probe qualifies only if it started after the kill command returned; the outage is still counted from before the command. RESULTS.md says the older rows may be low by the launcher round trip.
+- Regression test: tests/regression/test_issue_423_failover_probe_acknowledged_by_the_dying_leader.py
+- Status: fixed
+- Lesson: when a measurement's start and its qualifying condition use the same timestamp, ask what can happen in between.
+
+## ISSUE-424: a failed data copy ended the demo run without a result table
+- Date found / by: 2026-12-02, independent pre-tag review, confirmed by two skeptic agents
+- Symptom: if the copy of the nodes' data for the checker failed, the process exited in the middle of the run.
+- Root cause: `collect_data` raises `SystemExit`; `run_steps` catches only assertion, connection, key and timeout errors.
+- Fix (commit): `checker_over_ssh` turns it into an `AssertionError`, so the step fails and the table is printed.
+- Regression test: tests/regression/test_issue_424_demo_checker_failure_aborted_the_run.py
+- Status: fixed
+- Lesson: library code called from a runner must not use process exit for errors it expects the caller to report.
+
+## ISSUE-425: wrong median for an even number of runs
+- Date found / by: 2026-12-02, independent pre-tag review (the 5-voter failover row)
+- Symptom: RESULTS.md and the tool said 1153 ms for runs of 1120, 1129, 1153 and 1711 ms; the median is 1141 ms.
+- Root cause: the tool took element `len // 2` of the sorted list (the upper middle value).
+- Fix (commit): `median_ms` averages the two middle values; RESULTS.md corrected.
+- Regression test: tests/regression/test_issue_425_median_of_an_even_number_of_runs.py
+- Status: fixed
+- Lesson: use a tested median, not an index.
+
+## ISSUE-426: no pid-reuse protection on Windows
+- Date found / by: 2026-12-02, independent pre-tag review
+- Symptom: `start_token()` returns nothing on Windows, so a recycled pid is not detected there.
+- Root cause: the token is read from `/proc` (Linux only).
+- Fix (commit): none. The launcher runs only on the Linux svm machines (D20); on the laptop it is used only by tests that start throw-away processes.
+- Regression test: tests/unit/launcher/test_kill_by_pidfile.py::test_a_recycled_pid_is_never_signalled (Linux only, as for ISSUE-006)
+- Status: wontfix (the launcher is not deployed on Windows; the guard test runs on Linux in CI)
+- Lesson: state the supported platform of a safety feature where it is defined.

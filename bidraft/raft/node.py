@@ -294,6 +294,7 @@ class RaftNode:
         self._learners.discard(node_id)
         for table in (self._next_index, self._match_index, self._last_heard, self._last_sent):
             table.pop(node_id, None)
+        self.peer_load.pop(node_id, None)
 
     # ------------------------------------------------------------------ helpers
     def _voter_peers(self) -> list[str]:

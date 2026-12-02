@@ -193,3 +193,33 @@ mypy on Linux (ISSUE-407, 8 runs); a flaky test and the failover metric on Pytho
 409 and ISSUE-501's test, which depended on who the leader was); and the install failure (ISSUE-406)
 in c69cff4. ISSUE-406 was therefore real but not the only cause, and my first answer to the user
 ("found a likely cause") was incomplete. Lesson recorded in ISSUE-407: read the CI log first.
+
+## 2026-12-02: the demo became code, and was rehearsed on the real cluster
+`bidraft/demo/` holds the twelve demo steps (ready, bid, proxy, feed, race, snipe, close, kill,
+restart, partition, nsdown, edges) as assertions; `tools/demo.py` runs them against the three svm
+machines through the tunnels, killing and starting processes through the launchers and running the
+checker over the data copied with ssh after each failure step. The same steps pass in a scenario test
+on localhost. The first rehearsal stopped at the checker (ISSUE-410, `tar` exit status 1 on a live
+file); rehearsal A then passed all twelve steps (about 6 minutes, the long steps are the 75 s auctions).
+Added 4 and 5 voter deployments (`--voters`, deviation V12) and `docs/OWNERSHIP.md` (names still missing).
+
+## 2026-12-02: pre-tag review and its first fixes
+Before tagging, a multi-agent review of the whole branch found real defects; each finding was
+checked by two skeptic agents before being accepted. Fixed so far, each with a red-first regression
+test: dead edges stayed learners (ISSUE-414), launcher node ids were not validated (ISSUE-415),
+`deploy.py down` interpolated unquoted names into a remote shell (ISSUE-416). Still open from the
+review (listed in the next entry when done): SSE stream counter, validator regexes, demo-step
+cleanup on failure, failover timing window, and a few stale docs.
+
+## 2026-12-02: pre-tag review, the rest of the fixes
+Also fixed, each red first: the live-feed slot given back twice (ISSUE-417), dashboard names
+validated with `fullmatch` (ISSUE-418), demo steps that left the cluster damaged after a failure
+(ISSUE-419, a `restore()` owned by `run_steps`), the edges step passing on an old autoscaler entry
+(ISSUE-420), a shared seller in the kill step (ISSUE-421), throughput counting failed requests
+(ISSUE-422), the failover probe window (ISSUE-423), a failed data copy aborting the demo run
+(ISSUE-424), the median of an even count (ISSUE-425). Not fixed on purpose: pid-reuse protection on
+Windows (ISSUE-426, wontfix; the launcher runs on Linux). Documentation corrected: RESULTS (one
+auction per worker, failover wording, the 5-voter median 1141 ms), SPECS and deviation V13 (demo
+auctions 75 s, not 90-120 s), DEMO_SCRIPT (`clean` before changing the voter count), READMEs of
+demo, metrics, launcher, deploy, node and the repository map. The raw rows of the 4 and 5 voter
+runs are committed under `results/raw/`.

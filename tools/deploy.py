@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -30,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from bidraft.deploy import DeployPlan, Machine  # noqa: E402
 from bidraft.deploy.plan import LAUNCHER_PORT  # noqa: E402
+from bidraft.launcher.launcher import valid_node_id  # noqa: E402
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 DEMO_AUTOSCALE = {"high": 6, "low": 1, "sustain_s": 4, "cooldown_s": 6}
@@ -66,7 +68,12 @@ class Runner:
 def ctl(plan: DeployPlan, *args: str) -> str:
     """The remote command line of the launcher control CLI."""
     return "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s" % (
-        plan.python, LAUNCHER_PORT, " ".join(args))
+        plan.python, LAUNCHER_PORT, " ".join(shlex.quote(a) for a in args))
+
+
+def safe_names(names: list[str]) -> list[str]:
+    """Keep only plain node names: they come from a launcher reply and go into a shell command."""
+    return [n for n in names if valid_node_id(n)]
 
 
 def cmd_files(plan: DeployPlan) -> None:
@@ -119,8 +126,8 @@ def cmd_up(plan: DeployPlan, r: Runner) -> None:
     for m in plan.machines:
         r.remote(m, START_LAUNCHER.format(py=plan.python, port=LAUNCHER_PORT))
     r.remote(plan.ns_machine, ctl(plan, "spawn", "ns"))
-    for m in plan.machines:
-        r.remote(m, ctl(plan, "spawn", m.node_id))
+    for mb in plan.members:
+        r.remote(mb.machine, ctl(plan, "spawn", mb.node_id))
 
 
 def cmd_status(plan: DeployPlan, r: Runner) -> None:
@@ -138,7 +145,7 @@ def cmd_down(plan: DeployPlan, r: Runner) -> None:
             names = [n["node_id"] for n in json.loads(out)["data"]["nodes"]]
         except (ValueError, KeyError):
             names = []
-        for name in names:
+        for name in safe_names(names):
             r.remote(m, ctl(plan, "kill", name), check=False)
         r.remote(m, STOP_LAUNCHER, check=False)
 
@@ -150,17 +157,28 @@ def cmd_clean(plan: DeployPlan, r: Runner) -> None:
         print("cleaned", m.alias)
 
 
+def tar_failed(returncode: int, data: bytes) -> bool:
+    """True if a `tar` of a live data directory really failed (status 1 = a file grew: fine)."""
+    return returncode > 1 or not data
+
+
+def collect_data(plan: DeployPlan, dest: str) -> None:
+    """Copy the data directory of every voter from its machine into `dest` (one folder each)."""
+    for mb in plan.members:
+        proc = subprocess.run([*SSH, mb.machine.alias,
+                               "tar -C ~/bidraft/data -cf - %s" % mb.node_id],
+                              capture_output=True, check=False)
+        if tar_failed(proc.returncode, proc.stdout):
+            raise SystemExit("could not read the data of %s: %s"
+                             % (mb.node_id, proc.stderr.decode(errors="replace")[:200]))
+        with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+            tar.extractall(dest, filter="data")
+
+
 def cmd_check(plan: DeployPlan, r: Runner) -> int:
     """Copy the data directory of every voter to the laptop and run the invariant checker."""
     with tempfile.TemporaryDirectory(prefix="bidraft-check-") as tmp:
-        for m in plan.machines:
-            proc = subprocess.run([*SSH, m.alias, "tar -C ~/bidraft/data -cf - %s" % m.node_id],
-                                  capture_output=True, check=False)
-            if proc.returncode != 0:
-                raise SystemExit("could not read the data of %s: %s"
-                                 % (m.node_id, proc.stderr.decode(errors="replace")[:200]))
-            with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+        collect_data(plan, tmp)
         return subprocess.run([sys.executable, "-m", "bidraft.checker", tmp], cwd=ROOT,
                               check=False).returncode
 
@@ -186,13 +204,15 @@ def main() -> None:
                                    "clean"])
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--demo", action="store_true", help="demo autoscale thresholds")
+    p.add_argument("--voters", type=int, default=3, choices=[3, 4, 5],
+                   help="number of voters (4 and 5 add voters n4, n5 on the first machines)")
     p.add_argument("--no-autoscale", action="store_true",
                    help="disable the autoscaler (clean measurements)")
     args = p.parse_args()
     autoscale = DEMO_AUTOSCALE if args.demo else None
     if args.no_autoscale:
         autoscale = {"enabled": False}
-    plan = DeployPlan(autoscale=autoscale)
+    plan = DeployPlan(autoscale=autoscale, voters=args.voters)
     runner = Runner(args.dry_run)
     if args.cmd == "files":
         cmd_files(plan)

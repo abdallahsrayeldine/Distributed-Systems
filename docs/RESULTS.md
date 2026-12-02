@@ -9,7 +9,7 @@ benchmarks.
 
 ## 1. Write throughput and latency (sweep of closed-loop bidders)
 
-Each worker bids on one of four long auctions, one request at a time (`PLACE_BID`, committed on
+Each worker bids on its own long auction (one auction per worker), one request at a time (`PLACE_BID`, committed on
 a majority before the reply). Two sweeps: before and after ISSUE-402 (pipelined replication).
 
 | workers | before: bids/s | p50 ms | p95 ms | after: bids/s | p50 ms | p95 ms |
@@ -55,9 +55,13 @@ on voters and on edges behave the same, and the extra edges cost nothing measura
 
 The killed node is the leader found by STATUS; the kill goes through that machine's launcher
 (`kill --hard`, SIGKILL). A probe client writes a small deposit every 50 ms. "Outage" is the time
-from the kill until the first write started after it was acknowledged (so it includes the
-election, the new leader becoming ready and the client's retry); "ready" is the new leader's own
-`failover_ms` metric.
+from just before the kill command is sent until the first write that started after the command
+had returned was acknowledged (so it includes the election, the new leader becoming ready and the
+client's retry; ISSUE-423 made the start of that write later than before, the rows below were
+measured earlier, so they may be low by the launcher round trip, tens of ms). `failover_ms` is
+the new leader's own metric: from the moment it noticed the leader was lost until it knew a new
+one, so it does **not** include the time the followers needed to detect the failure (the election
+timeout); the client outage does.
 
 | run | killed | new leader | client outage ms | new leader failover_ms |
 |---|---|---|---|---|
@@ -72,7 +76,27 @@ client's retry back-off; the new leader itself is ready within about 20 ms of wi
 passed on the data of the three machines (`tools/deploy.py check`: 29 711 committed entries,
 159 auctions, identical digests, invariants 1-6 hold).
 
-## 4. What the measurements found (bugs, not only numbers)
+## 4. Three, four and five voters
+
+Same machines and tools; voters n4 and n5 are extra processes on svm-11 and svm-11-2 (deviation
+V12), so with 4 and 5 voters some machines carry two voters and the load generator. Every row was
+measured on a freshly deployed cluster. Sweep: 8 s per level.
+
+| voters | quorum | bids/s (1 / 4 / 16 workers) | p50 ms at 4 workers | failover outage median (runs) |
+|---|---|---|---|---|
+| 3 | 2 | 162 / 211 / 201 | 18.4 | 1662 ms (5) |
+| 4 | 3 | 109 / 177 / 164 | 21.2 | 1146 ms (3) |
+| 5 | 3 | 93 / 120 / 111 | 24.3 | 1141 ms (4; mean of the two middle runs) |
+
+Reading: more voters cost throughput (every entry goes to more disks and the leader sends more
+messages; two machines also host two voters), as expected for Raft. Failover time does not depend on
+the voter count in our runs (about 1.1-1.7 s). Four voters tolerate one failure, like three, because
+the quorum is three; five tolerate two. The demo step `quorum` checks this on the real cluster for 4
+and 5 voters: losing the maximum tolerable number keeps bids flowing, one more stops every commit,
+and bringing one back resumes (the refused bid may still commit afterwards, which is correct Raft
+behaviour). The invariant checker passed after every failure step on 3, 4 and 5 voters.
+
+## 5. What the measurements found (bugs, not only numbers)
 
 | Issue | How the measurement exposed it |
 |---|---|
@@ -81,7 +105,7 @@ passed on the data of the three machines (`tools/deploy.py check`: 29 711 commit
 | ISSUE-404 | zero events delivered to 200 watchers once the history exceeded the watcher queue |
 | ISSUE-405 | after the load tests every STATUS stalled a node for over a second and caused elections |
 
-## 5. Not measured yet
+## 6. Not measured yet
 
-4- and 5-voter runs; adding voters at runtime (P2); fan-out with watchers on several machines;
+adding voters at runtime (P2, still open); fan-out with watchers on several machines;
 autoscaler reaction time on the real cluster (the demo thresholds are in `deploy.py --demo`).
