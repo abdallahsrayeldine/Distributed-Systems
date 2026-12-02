@@ -259,8 +259,8 @@ Required fields: `auction_id`.
 ```
 
 ### EVENT
-A committed change, always with its log index so watchers can order and de-duplicate. From **any node** to **watcher**.
-Required fields: `index`, `event`.
+A committed change. `index` is the log index and `seq` numbers the events one entry produces, so watchers order and de-duplicate by (index, seq). From **any node** to **watcher**.
+Required fields: `index`, `seq`, `event`.
 
 ```json
 {
@@ -268,6 +268,7 @@ Required fields: `index`, `event`.
   "from": "n3",
   "req_id": "n3-70",
   "index": 8,
+  "seq": 0,
   "event": {
     "event": "BID",
     "index": 8,

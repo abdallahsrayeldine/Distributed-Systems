@@ -127,9 +127,10 @@ SPECS: list[MessageSpec] = [
         _ex("SUBSCRIBE", "watcher1", "watcher1-1", auction_id="a1", since=0)),
     MessageSpec(
         "EVENT", CLIENT, "any node", "watcher",
-        "A committed change, always with its log index so watchers can order and de-duplicate.",
-        ("index", "event"),
-        _ex("EVENT", "n3", "n3-70", index=8,
+        "A committed change. `index` is the log index and `seq` numbers the events one entry "
+        "produces, so watchers order and de-duplicate by (index, seq).",
+        ("index", "seq", "event"),
+        _ex("EVENT", "n3", "n3-70", index=8, seq=0,
             event={"event": "BID", "index": 8, "auction_id": "a1", "user": "alice", "kind": "max",
                    "value": 40, "price": 16, "leader": "alice"})),
     MessageSpec(
