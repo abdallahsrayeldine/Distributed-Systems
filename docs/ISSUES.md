@@ -261,3 +261,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_405_status_must_not_hash_the_whole_state.py
 - Status: fixed
 - Lesson: any request handler that is O(state) blocks Raft's timers; check every handler against a large state, and run the idle cluster for a minute after a load test to see whether it stays stable. Open follow-up: `QUERY auctions` returns every bid of every auction (3 MB at this size); paginate or summarise before the dashboard polls it against a long-running cluster.
+
+## ISSUE-406: every CI job failed at `pip install -e ".[dev]"` once `results/` was committed
+- Date found / by: 2026-12-02, lead, after the user reported CI failing for the last 15 commits (CI output is not readable by us: private repo, no `gh`; found by repeating the CI install in a fresh virtualenv)
+- Symptom: the first step of every CI job failed with "Multiple top-level packages discovered in a flat-layout: ['bidraft', 'results']"; no test ever ran there. Locally everything was green because the package had been installed long before the second folder existed.
+- Root cause: `pyproject.toml` had no package list, so setuptools tried automatic discovery, which refuses a repository with more than one top-level folder. `results/` (measurement data) arrived in commit a54db26; `deploy/` (generated configs) would have broken it too.
+- Fix (commit): `[tool.setuptools.packages.find] include = ["bidraft*"]`; the regression test checks the setting, and the real install was verified in a fresh venv.
+- Regression test: tests/regression/test_issue_406_pip_install_with_extra_top_level_folders.py
+- Status: fixed
+- Lesson: the CI result of the fix still has to be confirmed by the user. Our laptop and svm runs never exercise the install step. A "local CI mirror" must start from a fresh virtualenv, which is now the gate: create a new venv, `pip install -e ".[dev]"`, then ruff, mypy and pytest. Earlier red runs, if any, before a54db26 are unexplained until we can read a CI log; the user can paste the first failing step.

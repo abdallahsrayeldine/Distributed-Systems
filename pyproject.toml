@@ -10,6 +10,10 @@ dependencies = []
 dev = ["pytest>=7", "pytest-cov", "ruff", "mypy"]
 ui = ["playwright"]
 
+[tool.setuptools.packages.find]
+# Explicit, because automatic discovery fails as soon as a second top-level folder exists (ISSUE-406).
+include = ["bidraft*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

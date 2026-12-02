@@ -176,3 +176,11 @@ The failover measurement could not find a ready leader. The cluster was idle yet
 few seconds and two nodes claimed leadership. Polling STATUS made it worse, and `status` took 21 s.
 Profiling the real log on svm-11 showed `digest()` at 1.1 s for 29 000 bids: STATUS blocked the loop
 longer than the election timeout. STATUS now reports a running hash; details in ISSUES.md.
+
+## 2026-12-02: why was CI red? (ISSUE-406)
+The user asked why CI failed for the last 15 commits. We cannot read the CI result, so each CI job
+was repeated by hand: lint, types, tests on Python 3.12 (laptop) and on Linux Python 3.10 (svm-11),
+and the multiprocess job (which needs the package installed because it starts `python -I -m`).
+All passed. A fresh virtualenv with `pip install -e ".[dev]"`, the first step of every job, failed:
+setuptools could not choose between `bidraft` and `results/`. Fixed in pyproject; the gate now
+starts from a fresh venv.
