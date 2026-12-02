@@ -315,3 +315,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_411_demo_close_step_disturbed_by_earlier_run.py
 - Status: fixed
 - Lesson: exact-balance checks need users nobody else touches; back-to-back rehearsals are part of the test (the plan requires the demo to run twice).
+
+## ISSUE-412: a node restarted for a bigger cluster started from its old, smaller voter set
+- Date found / by: 2026-12-02, lead, first 5-voter deployment on the svm machines (status showed `voters [n1,n2,n3]` on n1 and n2 but `[n1..n5]` on n3, n4, n5; n4 and n5 stayed at commit 0 without a leader)
+- Symptom: two different voter sets in one cluster. This is unsafe in Raft (two disjoint majorities are possible) and the new voters never joined.
+- Root cause: `bootstrap.json` (ISSUE-401) from the earlier 3-voter run was used whenever the name server did not return `expected_voters` voters within `bootstrap_wait_s` (3 s). n1 and n2 started before n4 and n5 had registered.
+- Fix (commit): a saved voter set is used only if its size equals `expected_voters`; otherwise it is ignored (event `saved_voter_set_ignored`) and the node waits for the name server.
+- Regression test: tests/regression/test_issue_412_saved_voter_set_must_match_expected_voters.py
+- Status: fixed
+- Lesson: a cache that replaces an authority must be checked against the configuration it was taken under. Changing the voter count still means a fresh deployment (data directories of the old size are wiped by `deploy.py clean`), not a live reconfiguration (that is the P2 item).

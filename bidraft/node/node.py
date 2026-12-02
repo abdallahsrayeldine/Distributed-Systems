@@ -230,6 +230,11 @@ class Node:
                         faults=None, logger=self.log.log if self.log else None)
         self.ns = ns
         saved = self._load_bootstrap()
+        if saved is not None and len(saved["voters"]) != cfg.expected_voters:
+            # a set from a cluster of another size (ISSUE-412): never start from it
+            self._emit("saved_voter_set_ignored", saved=saved["voters"],
+                       expected=cfg.expected_voters)
+            saved = None
         # Heartbeats run for the whole life of the node: they also register us later if the name
         # server was down at start-up.
         self._tasks.append(asyncio.ensure_future(ns.keep_alive(

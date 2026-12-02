@@ -363,6 +363,40 @@ async def step_edge_scaling(env: DemoEnv) -> None:
         await asyncio.gather(*drains, return_exceptions=True)
 
 
+async def step_quorum(env: DemoEnv) -> None:
+    """With N voters a majority is enough; one fewer than a majority stops all writes."""
+    n = len(env.voters)
+    majority = n // 2 + 1
+    can_lose = n - majority
+    aid = await create(env, "quorum-seller", "quorum desk", env.auction_s)
+    leader = await wait_leader(env)
+    victims = [v for v in env.voters if v != leader][:can_lose]
+    for v in victims:
+        await env.kill(v)
+    env.say("    %d of %d voters: killed %s, a majority of %d remains" % (
+        n, n, ", ".join(victims), majority))
+    alive = [v for v in env.voters if v not in victims]
+    await wait_leader(env, alive)
+    r = await bid(env, "alice", aid, amount=12)
+    assert r["ok"], "a majority is alive, the bid must be accepted: %r" % (r,)
+    extra = next(v for v in alive if v != leader)
+    await env.kill(extra)
+    env.say("    killed %s as well: no majority is left" % extra)
+    stuck = await env.client("bob", [v for v in alive if v != extra]).write(
+        "PLACE_BID", deadline_s=6.0, auction_id=aid, user="bob", amount=20)
+    assert not stuck["ok"], "without a majority nothing may be committed: %r" % (stuck,)
+    await env.spawn(extra)
+    # the refused bid may still be committed now (it reached the leader's log): that is correct
+    # Raft behaviour, so the new bid is higher and only its acceptance is checked
+    r = await bid(env, "carol", aid, amount=25)
+    assert r["ok"], "a bid must be accepted again once a majority is back: %r" % (r,)
+    for v in victims:
+        await env.spawn(v)
+    await wait_converged(env, timeout_s=90)
+    env.say("    majority back: bids accepted again; every voter caught up")
+    await checker_ok(env)
+
+
 STEPS: list[tuple[str, str, Step]] = [
     ("ready", "Three servers start, elect a leader and become ready", step_cluster_ready),
     ("bid", "Create an auction, bid, outbid, refuse a low bid", step_create_and_bid),
@@ -375,6 +409,7 @@ STEPS: list[tuple[str, str, Step]] = [
     ("restart", "Restart the killed server", step_restart_server),
     ("partition", "Partition the leader (fault layer)", step_partition),
     ("nsdown", "Stop the name server, bidding continues", step_name_server_down),
+    ("quorum", "Lose voters up to the majority limit and beyond", step_quorum),
     ("edges", "Load makes the autoscaler add edge nodes", step_edge_scaling),
 ]
 
@@ -386,8 +421,8 @@ async def run_steps(env: DemoEnv, names: list[str] | None = None,
     for name, title, fn in STEPS:
         if names is not None and name not in names:
             continue
-        if names is None and name == "edges" and not env.autoscale:
-            continue
+        if names is None and (name == "edges" and not env.autoscale or name == "quorum"):
+            continue                         # opt-in steps: `--steps quorum`, `--steps edges`
         if name == "nsdown" and env.stop_ns is None:
             env.say("SKIP %s: no name server hooks" % title)
             continue
