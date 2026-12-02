@@ -131,8 +131,9 @@ SPECS: list[MessageSpec] = [
         "produces, so watchers order and de-duplicate by (index, seq).",
         ("index", "seq", "event"),
         _ex("EVENT", "n3", "n3-70", index=8, seq=0,
-            event={"event": "BID", "index": 8, "auction_id": "a1", "user": "alice", "kind": "max",
-                   "value": 40, "price": 16, "leader": "alice"})),
+            event={"type": "BID", "index": 8, "ts": 1764684000000, "auction_id": "a1",
+                   "user": "alice", "kind": "max", "value": 40, "price": 16,
+                   "leader": "alice"})),
     MessageSpec(
         "START_EDGE", OPS, "leader", "launcher",
         "Autoscaler asks a launcher to start an edge node.",

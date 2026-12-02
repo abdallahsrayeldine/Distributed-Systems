@@ -1,0 +1,443 @@
+"""The node process: wires transport, Raft, state machine, gateway, feed, faults and naming.
+
+Role (CONTRACTS 8, plan Sections 4 and 5): one `Node` is one voter or edge process. It owns the
+only clock and the only event loop; Raft itself is clock-free and is driven from `_tick_loop` with
+wall-clock milliseconds (log timestamps are leader wall-clock time, so deadlines mean the same on
+every machine; the state machine never reads a clock, D25).
+
+Flow of a request: `MessageServer` -> `_handle` -> Raft message (sync, ordered) or client request
+(async task) -> `Gateway` / read handlers / `Feed`. Flow of a commit: Raft applies an entry to
+`AuctionState`, then calls `_on_applied`, which logs `commit`, wakes the waiting writer, publishes
+the events to watchers and clears leader-duty bookkeeping.
+
+Start-up: the server starts first, then the node registers with the name server (or reads its
+static peer list) and waits for `expected_voters` voters before starting Raft, so every node
+starts with the same voter set. Once running, the node keeps working if the name server dies.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import random
+import signal
+import time
+from pathlib import Path
+from typing import Any
+
+from bidraft.entries import LogEntry
+from bidraft.faults import FaultLayer
+from bidraft.messages import validate
+from bidraft.metrics.recorders import LatencyRecorder, RateCounter, Stopwatch
+from bidraft.naming.client import NameClient
+from bidraft.node.config import EDGE, VOTER, NodeConfig
+from bidraft.node.duties import LeaderDuties
+from bidraft.node.feed import Feed
+from bidraft.node.gateway import WRITE_TYPES, Gateway
+from bidraft.obs import NodeLog
+from bidraft.raft import FileStorage, RaftConfig, RaftNode, Role
+from bidraft.raft.rpc import RAFT_TYPES
+from bidraft.state_machine import AuctionState, Result
+from bidraft.transport.client import PeerClient
+from bidraft.transport.server import MessageServer, Reply
+
+DUTY_PERIOD_MS = 50
+REFRESH_PERIOD_S = 1.0
+MAX_LOG_TAIL = 500
+
+
+class Node:
+    """One BidRaft process (voter or edge)."""
+
+    def __init__(self, cfg: NodeConfig) -> None:
+        """Create the node; nothing is opened until `start()`."""
+        self.cfg = cfg
+        self.port = cfg.port
+        self.addrs: dict[str, tuple[str, int]] = {}
+        self.roles: dict[str, str] = {}
+        self.raft: RaftNode | None = None
+        self.state = AuctionState()
+        self.gateway: Gateway | None = None
+        self.duties: LeaderDuties | None = None
+        self.feed = Feed(cfg.id)
+        self.faults = FaultLayer(cfg.id)
+        self.server: MessageServer | None = None
+        self.client: PeerClient | None = None
+        self.ns: NameClient | None = None
+        self.ns_state = "none" if cfg.name_server is None else "down"
+        self.registered = cfg.name_server is None
+        self.log: NodeLog | None = None
+        self.stop_event = asyncio.Event()
+        self.started_at = 0.0
+        self._last_now = 0
+        self._tasks: list[asyncio.Task[None]] = []
+        self._replay_until = 0
+        self._had_leader = False
+        self.bid_latency = LatencyRecorder(window=2000)
+        self.bid_rate = RateCounter(window_ms=5000)
+        self.commit_rate = RateCounter(window_ms=5000)
+        self.failover = Stopwatch()
+        self.bids_total = 0
+
+    # ------------------------------------------------------------------ helpers
+
+    def now(self) -> int:
+        """Wall-clock milliseconds, never going backwards within this process."""
+        self._last_now = max(self._last_now, int(time.time() * 1000))
+        return self._last_now
+
+    def _emit(self, event: str, /, **fields: Any) -> None:
+        """Write to the node log if it is open."""
+        if self.log is not None:
+            self.log.log(event, **fields)
+
+    def _context(self) -> dict[str, Any]:
+        """Current term and role for the log lines."""
+        r = self.raft
+        return {"term": r.term if r else None, "role": r.role.value if r else None}
+
+    def resolve(self, node_id: str) -> tuple[str, int] | None:
+        """Address of a peer for the transport."""
+        return self.addrs.get(node_id)
+
+    def address_of(self, node_id: str | None) -> dict[str, Any] | None:
+        """`{id, host, port}` of a node (for NOT_LEADER), or None if unknown."""
+        if node_id is None:
+            return None
+        addr = self.addrs.get(node_id)
+        return None if addr is None else {"id": node_id, "host": addr[0], "port": addr[1]}
+
+    def load(self) -> float:
+        """Load figure for the autoscaler: watchers plus writes in flight."""
+        gw = self.gateway.inflight_count if self.gateway else 0
+        return float(self.feed.count + gw)
+
+    def _learn(self, records: list[dict[str, Any]]) -> None:
+        """Update the address book from name-server records."""
+        for r in records:
+            self.addrs[r["node_id"]] = (str(r["host"]), int(r["port"]))
+            self.roles[r["node_id"]] = str(r["role"])
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def start(self) -> None:
+        """Open storage and the log, start listening, bootstrap, and start Raft."""
+        cfg = self.cfg
+        self.started_at = time.monotonic()
+        data = Path(cfg.data_dir)
+        data.mkdir(parents=True, exist_ok=True)
+        self.log = NodeLog(data / "events.jsonl", cfg.id, self._context)
+        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log)
+        self.faults = FaultLayer(cfg.id, self.log.log)
+        self.server = MessageServer(cfg.bind_host, cfg.port, self._handle, faults=self.faults,
+                                    logger=self.log.log, concurrent_async=True)
+        await self.server.start()
+        self.port = self.server.bound_port
+        self.addrs[cfg.id] = (cfg.host, self.port)
+        self.roles[cfg.id] = cfg.role
+        self._emit("node_start", port=self.port, node_role=cfg.role, data_dir=str(data))
+        voters = await self._bootstrap()
+        self._start_raft(voters, FileStorage(data))
+        self._tasks.append(asyncio.ensure_future(self._tick_loop()))
+        if cfg.name_server is not None:
+            self._tasks.append(asyncio.ensure_future(self._refresh_loop()))
+        self._emit("node_ready", voters=voters)
+
+    async def stop(self) -> None:
+        """Stop tasks, close connections and the log."""
+        self.stop_event.set()
+        for t in self._tasks:
+            t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()
+        self.feed.close()
+        if self.server is not None:
+            await self.server.stop()
+        if self.client is not None:
+            await self.client.close()
+        if self.ns is not None:
+            await self.ns.close()
+        if self.log is not None:
+            self._emit("node_stop")
+            self.log.close()
+
+    async def run(self) -> None:
+        """Run until SIGTERM/SIGINT (or `stop_event`)."""
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                loop.add_signal_handler(sig, self.stop_event.set)
+        try:
+            starter = asyncio.ensure_future(self.start())
+            waiter = asyncio.ensure_future(self.stop_event.wait())
+            await asyncio.wait({starter, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            if starter.done():
+                starter.result()
+                await waiter
+            else:
+                starter.cancel()
+        finally:
+            await self.stop()
+
+    # ------------------------------------------------------------------ bootstrap
+
+    async def _bootstrap(self) -> list[str]:
+        """Find the voter set: from the name server (plan Section 4) or the static peer list."""
+        cfg = self.cfg
+        if cfg.name_server is not None:
+            ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
+                            faults=None, logger=self.log.log if self.log else None)
+            self.ns = ns
+            while True:
+                try:
+                    if await ns.register(cfg.id, cfg.role, cfg.host, self.port):
+                        break
+                except (asyncio.TimeoutError, ConnectionError):
+                    pass
+                await asyncio.sleep(0.25)
+            self.registered = True
+            self.ns_state = "ok"
+            records = await ns.wait_for_voters(cfg.expected_voters)
+            self._learn(records)
+            self._tasks.append(asyncio.ensure_future(ns.keep_alive(
+                cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
+            voters = sorted(r["node_id"] for r in records)[:cfg.expected_voters]
+        else:
+            for pid, p in cfg.peers.items():
+                if pid != cfg.id:
+                    self.addrs[pid] = (str(p["host"]), int(p["port"]))
+                self.roles[pid] = str(p.get("role", VOTER))
+            voters = sorted(pid for pid, role in self.roles.items() if role == VOTER)
+        if cfg.role == VOTER and cfg.id not in voters:
+            raise RuntimeError("%s is not among the first %d voters %s" % (
+                cfg.id, cfg.expected_voters, voters))
+        return voters
+
+    def _start_raft(self, voters: list[str], storage: FileStorage) -> None:
+        """Create Raft, the gateway and the leader duties, and start Raft."""
+        cfg = self.cfg
+        assert self.client is not None
+        client = self.client
+        raft = RaftNode(
+            cfg.id, voters, storage, lambda dst, msg: client.send(dst, msg), self._apply,
+            random.Random(cfg.seed), RaftConfig(**cfg.raft), learner=cfg.is_edge,
+            learners=self._edge_ids())
+        self.raft = raft
+        self.gateway = Gateway(cfg.id, raft, self.state, self.now, self.address_of,
+                               self._forward if cfg.is_edge else None, increment=cfg.increment,
+                               timeout_s=cfg.commit_timeout_s)
+        self.duties = LeaderDuties(raft, self.state, self.now, self.gateway.ready)
+        raft.on_role_change = self._on_role_change
+        raft.load_fn = self.load
+        raft.add_listener(self._on_applied)
+        raft.start(self.now())
+        self._replay_until = raft.last_index
+
+    def _edge_ids(self) -> list[str]:
+        """Ids of the known edge nodes."""
+        return sorted(i for i, role in self.roles.items() if role == EDGE and i != self.cfg.id)
+
+    def _sync_learners(self) -> None:
+        """Voters replicate to every edge node they know (and stop for the ones that left)."""
+        raft = self.raft
+        if raft is None or raft.is_learner:
+            return
+        edges = set(self._edge_ids())
+        for e in edges - set(raft.learners):
+            raft.add_learner(e)
+        if self.cfg.name_server is not None:
+            for gone in set(raft.learners) - edges:
+                raft.remove_learner(gone)
+
+    # ------------------------------------------------------------------ Raft callbacks
+
+    def _apply(self, entry: LogEntry) -> Result:
+        """Apply one committed entry to the state machine and log it for the checker."""
+        result = self.state.apply(entry)
+        self._emit("commit", index=entry.index, entry_term=entry.term, etype=entry.type,
+                   req_id=entry.req_id, ok=result.ok, code=result.code)
+        return result
+
+    def _on_applied(self, entry: LogEntry, result: Result) -> None:
+        """After every apply: wake writers, publish events, update metrics."""
+        assert self.gateway is not None and self.duties is not None
+        self.gateway.on_applied(entry, result)
+        self.duties.applied(entry)
+        if result.events and not result.duplicate:
+            self.feed.publish(entry.index, result.events)
+        if entry.index > self._replay_until:
+            self.commit_rate.mark()
+            if entry.type in ("BID", "MAX_BID") and result.ok and not result.duplicate:
+                self.bids_total += 1
+                self.bid_rate.mark()
+
+    def _on_role_change(self, role: Role, term: int) -> None:
+        """Log the change and let the gateway release writers if we stopped leading."""
+        self._emit("role_change", new_role=role.value, new_term=term)
+        if self.gateway is not None:
+            self.gateway.on_role_change(role, term)
+
+    # ------------------------------------------------------------------ loops
+
+    async def _tick_loop(self) -> None:
+        """Drive Raft timers and the leader duties; never dies from an exception."""
+        assert self.raft is not None and self.duties is not None
+        period = self.cfg.tick_ms / 1000
+        next_duty = 0
+        while not self.stop_event.is_set():
+            try:
+                now = self.now()
+                self.raft.tick(now)
+                self._watch_leader()
+                if now >= next_duty:
+                    next_duty = now + DUTY_PERIOD_MS
+                    self.duties.step()
+                    self._sync_learners()
+                    self.feed.reap()
+            except Exception as exc:  # a bug in one tick must not stop the node
+                self._emit("tick_error", error=repr(exc))
+            await asyncio.sleep(period)
+
+    def _watch_leader(self) -> None:
+        """Measure failover: time from losing sight of a leader to knowing a new one."""
+        assert self.raft is not None
+        leader = self.raft.leader_id
+        if leader is None:
+            if self._had_leader:
+                self.failover.start()
+            return
+        self._had_leader = True
+        if self.failover.running:
+            ms = self.failover.stop()
+            self._emit("failover", ms=ms, leader=leader)
+
+    async def _refresh_loop(self) -> None:
+        """Keep the address book (voters and edge nodes) fresh from the name server."""
+        assert self.ns is not None
+        while not self.stop_event.is_set():
+            try:
+                self._learn(await self.ns.lookup())
+                self.ns_state = "ok"
+            except (asyncio.TimeoutError, ConnectionError):
+                self.ns_state = "down"
+            await asyncio.sleep(REFRESH_PERIOD_S)
+
+    # ------------------------------------------------------------------ request handling
+
+    async def _forward(self, leader: str, msg: dict[str, Any]) -> dict[str, Any]:
+        """Edge node: send a client request to the leader and return its reply."""
+        assert self.client is not None
+        out = dict(msg)
+        out["from"] = self.cfg.id
+        return await self.client.request(leader, out, self.cfg.commit_timeout_s + 1.0)
+
+    def _handle(self, msg: dict[str, Any], reply: Reply) -> Any:
+        """Server entry point. Raft messages are handled synchronously, in arrival order."""
+        if msg["type"] in RAFT_TYPES:
+            if self.raft is not None:
+                self.raft.receive(str(msg.get("from")), msg, self.now())
+            return None
+        return self._handle_client(msg, reply)
+
+    def _result(self, ok: bool, code: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        """A RESULT message body (the transport adds `reply_to`)."""
+        return {"type": "RESULT", "from": self.cfg.id, "req_id": "%s-r" % self.cfg.id, "ok": ok,
+                "code": code, "data": data or {}}
+
+    async def _handle_client(self, msg: dict[str, Any], reply: Reply) -> None:
+        """Answer one client, dashboard or operator request."""
+        kind = msg["type"]
+        error = validate(msg)
+        if error:
+            await reply(self._result(False, "INVALID", {"error": error}))
+            return
+        if self.raft is None or self.gateway is None:
+            if kind in WRITE_TYPES:
+                await reply({"type": "NOT_LEADER", "from": self.cfg.id, "req_id": "starting",
+                             "leader": None})
+            else:
+                await reply(self._result(False, "STARTING"))
+            return
+        if kind in WRITE_TYPES:
+            started = time.monotonic()
+            out = await self.gateway.handle_write(msg)
+            await reply(out)
+            if kind == "PLACE_BID" and out.get("ok"):
+                self.bid_latency.record((time.monotonic() - started) * 1000)
+        elif kind == "QUERY":
+            await reply(self._query(msg))
+        elif kind == "SUBSCRIBE":
+            self.feed.subscribe(str(msg["auction_id"]), int(msg.get("since", 0) or 0), reply,
+                                lambda: reply.closed)
+        elif kind == "STATUS":
+            await reply(self._result(True, "OK", self.status()))
+        elif kind == "LOG_TAIL":
+            await reply(self._result(True, "OK", self._log_tail(int(msg.get("n", 20) or 20))))
+        elif kind == "METRICS":
+            await reply(self._result(True, "OK", self.metrics()))
+        else:
+            await reply(self._result(False, "UNSUPPORTED", {"type": kind}))
+
+    def _query(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """QUERY: read the node's own applied state."""
+        assert self.raft is not None
+        what = msg.get("what")
+        data: dict[str, Any]
+        if what == "auctions":
+            data = {"auctions": self.state.list_auctions()}
+        elif what == "auction":
+            data = {"auction": self.state.get_auction(str(msg.get("auction_id")))}
+        elif what == "balance":
+            user = str(msg.get("user", msg.get("from")))
+            data = {"user": user, "balance": self.state.balance(user)}
+        elif what == "balances":
+            data = {"balances": dict(sorted(self.state.balances.items()))}
+        elif what == "digest":
+            data = {"digest": self.state.digest()}
+        else:
+            return self._result(False, "INVALID", {"error": "unknown what: %r" % (what,)})
+        data["applied"] = self.raft.last_applied
+        return self._result(True, "OK", data)
+
+    # ------------------------------------------------------------------ introspection
+
+    def status(self) -> dict[str, Any]:
+        """STATUS data (CONTRACTS 8)."""
+        raft = self.raft
+        assert raft is not None and self.gateway is not None
+        s = raft.status()
+        caught_up = raft.leader_id is not None and raft.last_applied >= raft.commit_index
+        leading = raft.role is Role.LEADER
+        ready = self.registered and (self.gateway.ready() if leading else caught_up)
+        return {
+            "node_id": self.cfg.id, "node_role": self.cfg.role, "role": s["role"],
+            "term": s["term"], "leader": s["leader"], "commit": s["commit"],
+            "applied": s["applied"], "last_index": s["last_index"], "load": self.load(),
+            "ready": ready, "voters": s["voters"], "learners": s["learners"],
+            "peers": {p: {"match": v["match_index"], "last_heard_ms": v["heard_ago_ms"],
+                          "learner": v["learner"]} for p, v in s["peers"].items()},
+            "uptime_s": round(time.monotonic() - self.started_at, 1),
+            "name_server": self.ns_state, "faults": self.faults.describe(),
+            "watchers": self.feed.count, "digest": self.state.digest(),
+            "raft_stats": s["stats"], "gateway_stats": dict(self.gateway.stats),
+            "address": {"host": self.cfg.host, "port": self.port},
+        }
+
+    def metrics(self) -> dict[str, Any]:
+        """METRICS data: bid latency, rates and the last failover time."""
+        return {
+            "bid_latency_ms": self.bid_latency.snapshot(),
+            "commits_per_s": self.commit_rate.rate(),
+            "bids_per_s": self.bid_rate.rate(),
+            "failover_ms": self.failover.elapsed(),
+            "bids_total": self.bids_total,
+        }
+
+    def _log_tail(self, n: int) -> dict[str, Any]:
+        """The last `n` committed log entries."""
+        assert self.raft is not None
+        n = max(1, min(n, MAX_LOG_TAIL))
+        commit = self.raft.commit_index
+        start = max(1, commit - n + 1)
+        entries = [e.to_dict() for e in self.raft.entries_from(start, n) if e.index <= commit]
+        return {"entries": entries, "commit": commit}
+

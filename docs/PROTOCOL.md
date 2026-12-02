@@ -270,8 +270,9 @@ Required fields: `index`, `seq`, `event`.
   "index": 8,
   "seq": 0,
   "event": {
-    "event": "BID",
+    "type": "BID",
     "index": 8,
+    "ts": 1764684000000,
     "auction_id": "a1",
     "user": "alice",
     "kind": "max",

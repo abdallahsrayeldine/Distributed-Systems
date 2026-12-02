@@ -1,0 +1,264 @@
+"""Scenarios for the node integration layer on a real localhost cluster.
+
+Covers: a full auction (create, deposit, proxy bids, close, settle), redirect from followers,
+idempotent resend, leader failover and restart catch-up, edge forwarding, STATUS/METRICS/LOG_TAIL,
+and the checker over the resulting data directories (invariants 1-6).
+"""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from bidraft.checker.checks import check
+from bidraft.checker.loader import load_run
+from bidraft.state_machine import AuctionState
+from tests.scenarios.node.harness import LocalCluster
+
+pytestmark = pytest.mark.scenario
+
+
+@pytest.fixture(autouse=True)
+def short_anti_snipe_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real window is 60 s (V07); tests that wait for a close need it short."""
+    monkeypatch.setattr("bidraft.state_machine.state.ANTI_SNIPE_WINDOW_MS", 500)
+
+
+def run(coro: Any) -> Any:
+    """Run a scenario with an overall time limit."""
+    return asyncio.run(asyncio.wait_for(coro, 60))
+
+
+async def create(cluster: LocalCluster, seller: str = "sam", duration_ms: int = 60000,
+                 start_price: int = 10) -> str:
+    """Create an auction and return its id."""
+    r = await cluster.client(seller).write("CREATE_AUCTION", seller=seller, item="lamp",
+                                           start_price=start_price, duration_ms=duration_ms)
+    assert r["ok"], r
+    return str(r["data"]["auction_id"])
+
+
+def verify(cluster: LocalCluster) -> None:
+    """Run the checker over the data directories of the cluster."""
+    logs, commit = load_run(cluster.data_root)
+    report = check(logs, commit, {}, AuctionState)
+    assert report.ok, report.violations
+
+
+def test_full_auction_flow_with_close_and_settle(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            await c.wait_leader()
+            aid = await create(c, duration_ms=2500)
+            alice, bob = c.client("alice"), c.client("bob")
+            assert (await alice.write("DEPOSIT", user="alice", amount=100))["ok"]
+            assert (await bob.write("DEPOSIT", user="bob", amount=100))["ok"]
+            r1 = await alice.write("PLACE_BID", auction_id=aid, user="alice", max=40)
+            assert r1["ok"] and r1["data"]["leader"] == "alice" and r1["data"]["price"] == 10
+            r2 = await bob.write("PLACE_BID", auction_id=aid, user="bob", amount=20)
+            assert r2["ok"] and r2["data"]["leader"] == "alice" and r2["data"]["price"] == 21
+            low = await bob.write("PLACE_BID", auction_id=aid, user="bob", amount=5)
+            assert not low["ok"] and low["code"] == "BID_TOO_LOW"
+            # the leader closes and settles by itself once the deadline passes
+            await c.wait_for(lambda: all(
+                n.state.get_auction(aid)["status"] == "settled" for n in c.nodes.values()),
+                10, "the auction to settle on every node")
+            await c.wait_converged()
+            a = c.nodes["n1"].state.get_auction(aid)
+            assert a["outcome"]["winner"] == "alice" and a["outcome"]["price"] == 21
+            assert c.nodes["n1"].state.balance("alice") == 79
+            assert c.nodes["n1"].state.balance("sam") == 21
+            digests = {n.state.digest() for n in c.nodes.values()}
+            assert len(digests) == 1
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())
+
+
+def test_follower_redirects_and_leader_hint_is_followed(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            follower = next(i for i in c.voter_ids if i != leader.cfg.id)
+            client = c.client("alice", entry=[follower])
+            r = await client.write("DEPOSIT", user="alice", amount=5)
+            assert r["ok"]
+            assert client.last_node == leader.cfg.id
+        finally:
+            await c.stop()
+
+    run(scenario())
+
+
+def test_resent_request_id_is_applied_once(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            await c.wait_leader()
+            client = c.client("alice")
+            first = await client.write("DEPOSIT", req_id="alice-fixed-1", user="alice", amount=7)
+            again = await client.write("DEPOSIT", req_id="alice-fixed-1", user="alice", amount=7)
+            assert first["ok"] and again["ok"]
+            assert first["index"] == again["index"] and again.get("duplicate") is True
+            await c.wait_converged()
+            assert all(n.state.balance("alice") == 7 for n in c.nodes.values())
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())
+
+
+def test_leader_failover_then_restart_catches_up(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            aid = await create(c)
+            alice = c.client("alice")
+            assert (await alice.write("DEPOSIT", user="alice", amount=100))["ok"]
+            r = await alice.write("PLACE_BID", auction_id=aid, user="alice", max=30)
+            assert r["ok"]
+            old = leader.cfg.id
+            await c.stop_node(old)
+            new = await c.wait_leader()
+            assert new.cfg.id != old
+            # the committed bid survived and writing continues under the new leader
+            assert new.state.get_auction(aid)["leader"] == "alice"
+            bob = c.client("bob")
+            assert (await bob.write("DEPOSIT", user="bob", amount=100))["ok"]
+            r = await bob.write("PLACE_BID", auction_id=aid, user="bob", amount=15)
+            assert r["ok"]
+            await c.restart(old)
+            await c.wait_converged()
+            assert len({n.state.digest() for n in c.nodes.values()}) == 1
+            price = new.state.get_auction(aid)["price"]
+            assert c.nodes[old].state.get_auction(aid)["price"] == price
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())
+
+
+def test_watchers_see_committed_events_in_order(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            await c.wait_leader()
+            aid = await create(c, duration_ms=1500)
+            seen: list[tuple[int, int, str]] = []
+
+            async def watch() -> None:
+                async for msg in c.client("w").watch(aid, "n2", since=0):
+                    seen.append((msg["index"], msg["seq"], msg["event"]["type"]))
+                    if msg["event"]["type"] == "SETTLED":
+                        return
+
+            watcher = asyncio.ensure_future(watch())
+            alice = c.client("alice")
+            assert (await alice.write("DEPOSIT", user="alice", amount=50))["ok"]
+            assert (await alice.write("PLACE_BID", auction_id=aid, user="alice", amount=12))["ok"]
+            await asyncio.wait_for(watcher, 15)
+            kinds = [k for _, _, k in seen]
+            assert kinds[0] == "AUCTION_CREATED" and "BID" in kinds
+            assert kinds[-2:] == ["CLOSED", "SETTLED"]
+            keys = [(i, s) for i, s, _ in seen]
+            assert keys == sorted(set(keys))
+        finally:
+            await c.stop()
+
+    run(scenario())
+
+
+def test_edge_node_forwards_writes_and_serves_reads(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path, edges=1)
+        await c.start()
+        try:
+            await c.wait_leader()
+            await c.wait_for(lambda: c.nodes["e1"].raft is not None
+                             and c.nodes["e1"].raft.leader_id is not None, 10, "edge to follow")
+            client = c.client("alice", nodes=["e1"], entry=["e1"])
+            r = await client.write("DEPOSIT", user="alice", amount=9)
+            assert r["ok"], r
+            await c.wait_converged()
+            q = await client.read("QUERY", node="e1", what="balance", user="alice")
+            assert q["data"]["balance"] == 9
+            st = await client.read("STATUS", node="e1")
+            assert st["data"]["role"] == "LEARNER"
+        finally:
+            await c.stop()
+
+    run(scenario())
+
+
+def test_status_metrics_and_log_tail(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            aid = await create(c)
+            alice = c.client("alice")
+            await alice.write("DEPOSIT", user="alice", amount=50)
+            await alice.write("PLACE_BID", auction_id=aid, user="alice", amount=11)
+            st = (await alice.read("STATUS", node=leader.cfg.id))["data"]
+            assert st["role"] == "LEADER" and st["ready"] and st["name_server"] == "none"
+            assert set(st["peers"]) == set(c.voter_ids) - {leader.cfg.id}
+            m = (await alice.read("METRICS", node=leader.cfg.id))["data"]
+            assert m["bids_total"] == 1 and m["bid_latency_ms"]["count"] == 1
+            tail = (await alice.read("LOG_TAIL", node=leader.cfg.id, n=3))["data"]
+            assert [e["type"] for e in tail["entries"]][-1] == "BID"
+            bad = await alice.read("QUERY", node=leader.cfg.id, what="nonsense")
+            assert bad["code"] == "INVALID"
+        finally:
+            await c.stop()
+
+    run(scenario())
+
+
+def test_write_proposed_on_an_isolated_leader_is_not_confirmed_and_applies_once(
+        tmp_path: Path) -> None:
+    """A deposed leader must answer NOT_LEADER, never OK; the resend lands exactly once."""
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            old = await c.wait_leader()
+            others = [i for i in c.voter_ids if i != old.cfg.id]
+            old.faults.apply_rule("partition", others, 0, 0)
+            for i in others:
+                c.nodes[i].faults.apply_rule("partition", [old.cfg.id], 0, 0)
+            assert old.gateway is not None
+            msg = {"type": "DEPOSIT", "from": "alice", "req_id": "alice-iso-1",
+                   "user": "alice", "amount": 11}
+            stuck = await old.gateway.handle_write(msg)      # proposed, can never commit
+            assert stuck["type"] == "NOT_LEADER" or stuck["code"] == "TIMEOUT"
+            assert stuck.get("ok") is not True
+            await c.wait_for(lambda: any(
+                c.nodes[i].gateway is not None and c.nodes[i].gateway.ready() for i in others),
+                10, "a new leader on the majority side")
+            r = await c.client("alice", entry=others).write(
+                "DEPOSIT", req_id="alice-iso-1", user="alice", amount=11)
+            assert r["ok"]
+            for n in c.nodes.values():
+                n.faults.apply_rule("heal", [], 0, 0)
+            await c.wait_converged()
+            assert all(n.state.balance("alice") == 11 for n in c.nodes.values())
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())

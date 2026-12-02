@@ -50,6 +50,11 @@ class Reply:
         self._conn = conn
         self._request = request
 
+    @property
+    def closed(self) -> bool:
+        """True once the connection this reply writes to is closed (a feed uses it to give up)."""
+        return self._conn.writer.is_closing()
+
     async def __call__(self, msg: dict[str, Any]) -> None:
         """Send `msg` (a copy, with `reply_to` = the request's `req_id`) to the requester.
 

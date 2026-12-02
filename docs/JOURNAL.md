@@ -139,3 +139,8 @@ then S1 (messages, transport, logging) on its own branch.
 - Workflow builds landed: state machine (176 tests), transport, faults, observability, metrics, Raft node with in-process simulator and scenarios. Adversarial reviewers found ISSUE-101, 102, 301..308 (recorded in ISSUES.md, each with a regression test).
 - Integrated tree: 733 passed, 1 skipped (Linux-only), ruff and mypy clean on the laptop.
 - Next: node wiring (gateway, feed, leader duties) in `bidraft/node/`, then multiprocess localhost tests.
+
+## 2026-12-02 (night): node wiring
+- `bidraft/node/` written by the lead: config, gateway, leader duties, feed, node. Eight scenarios on a real localhost cluster (full auction with automatic close and settle, redirect, idempotent resend, failover and restart, watchers, edge forwarding, STATUS/METRICS/LOG_TAIL, isolated leader); the checker passes after each.
+- Learned: the 60 s anti-sniping window (V07) also applies to short test auctions, so scenario tests shrink `ANTI_SNIPE_WINDOW_MS` by monkeypatch. Demo auctions that receive a bid in their last minute extend, as designed.
+- Fixed the EVENT example in `messages.py` (events use the key `type`, not `event`) and regenerated PROTOCOL.md. Added `Reply.closed` to the transport so the feed can drop a watcher that left.
