@@ -223,3 +223,14 @@ auction per worker, failover wording, the 5-voter median 1141 ms), SPECS and dev
 auctions 75 s, not 90-120 s), DEMO_SCRIPT (`clean` before changing the voter count), READMEs of
 demo, metrics, launcher, deploy, node and the repository map. The raw rows of the 4 and 5 voter
 runs are committed under `results/raw/`.
+
+## 2026-12-02: merged, final rehearsals, tag
+`feat/demo` was merged into `main` (CI green on all five jobs before and after the merge; fresh-clone
+gate: ruff, mypy on both platforms, 971 tests). On a freshly deployed 3-voter cluster with the demo
+autoscaler, `tools/demo.py --autoscale` passed all twelve steps twice in a row (second run on the
+same cluster, so the per-run users of ISSUE-411 and ISSUE-421 were exercised), the checker held
+after every failure step, and a last `tools/deploy.py check` reported `OK: all invariants hold`
+(3 nodes, commit 90 on each, 18 auctions, 14 settled, identical digest). Tagged `v1.0-demo`.
+Still open for the group: the owners' names in `docs/OWNERSHIP.md` and the demo date; P2 items
+(group commit, early rejection, runtime voter addition) and a fan-out measurement with several
+load-generator processes were not done.
