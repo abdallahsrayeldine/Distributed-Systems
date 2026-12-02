@@ -167,8 +167,13 @@ def main() -> None:
     p.add_argument("cmd", choices=["files", "sync", "up", "status", "tunnels", "down", "clean"])
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--demo", action="store_true", help="demo autoscale thresholds")
+    p.add_argument("--no-autoscale", action="store_true",
+                   help="disable the autoscaler (clean measurements)")
     args = p.parse_args()
-    plan = DeployPlan(autoscale=DEMO_AUTOSCALE if args.demo else None)
+    autoscale = DEMO_AUTOSCALE if args.demo else None
+    if args.no_autoscale:
+        autoscale = {"enabled": False}
+    plan = DeployPlan(autoscale=autoscale)
     runner = Runner(args.dry_run)
     if args.cmd == "files":
         cmd_files(plan)

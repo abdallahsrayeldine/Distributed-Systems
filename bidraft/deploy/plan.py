@@ -136,9 +136,11 @@ class DeployPlan:
                 out["local"] = "127.0.0.1:%d" % self.local_port(m, port)
             return out
 
-        nodes: dict[str, Any] = {m.node_id: entry(m, NODE_PORT) for m in self.machines}
+        nodes: dict[str, Any] = {m.node_id: entry(m, NODE_PORT, machine=m.alias)
+                                 for m in self.machines}
         for n in range(1, MAX_EDGES + 1):
-            nodes["e%d" % n] = entry(self.edge_machine(n), self.edge_port(n), edge=True)
+            m = self.edge_machine(n)
+            nodes["e%d" % n] = entry(m, self.edge_port(n), edge=True, machine=m.alias)
         return {
             "nodes": nodes,
             "name_server": entry(self.ns_machine, NS_PORT),

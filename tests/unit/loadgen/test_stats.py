@@ -25,5 +25,4 @@ def test_command_line_shapes() -> None:
     assert a.cmd == "sweep" and a.levels == "1,2"
     a = p.parse_args(["--cluster", "c.json", "watch", "--nodes", "n1,e1"])
     assert a.watchers == 100 and a.nodes == "n1,e1"
-    with pytest.raises(SystemExit):
-        p.parse_args(["--cluster", "c.json", "failover"])      # --launcher is required
+    assert p.parse_args(["--cluster", "c.json", "failover"]).launcher is None
