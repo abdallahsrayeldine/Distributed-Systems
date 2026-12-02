@@ -22,16 +22,17 @@ def test_drop_to_rule_set_over_the_wire_drops_outgoing_messages(tmp_path: Path) 
         c = LocalCluster(tmp_path)
         await c.start()
         try:
-            await c.wait_leader()
-            reply = await c.client("ops").read("FAULT", node="n1", action="drop_to",
-                                               targets=["n2"])
-            assert reply["ok"] and reply["state"]["drop_to"] == ["n2"]
-            n1 = c.nodes["n1"]
-            # n1 keeps sending heartbeats or replies to n2, so the rule must drop some of them
-            await c.wait_for(lambda: n1.client is not None
-                             and n1.client.stats["dropped_fault"] > 0, 5,
-                             "n1 to drop a message addressed to n2")
-            assert n1.client is not None and n1.client._faults is n1.faults
+            leader = await c.wait_leader()
+            # a follower always answers the leader, so a drop rule towards the leader must bite
+            victim = next(n for n in c.voter_ids if n != leader.cfg.id)
+            reply = await c.client("ops").read("FAULT", node=victim, action="drop_to",
+                                               targets=[leader.cfg.id])
+            assert reply["ok"] and reply["state"]["drop_to"] == [leader.cfg.id]
+            node = c.nodes[victim]
+            await c.wait_for(lambda: node.client is not None
+                             and node.client.stats["dropped_fault"] > 0, 5,
+                             "the follower to drop a message addressed to the leader")
+            assert node.client is not None and node.client._faults is node.faults
         finally:
             await c.stop()
 

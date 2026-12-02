@@ -9,6 +9,7 @@ Everything lives under `~/bidraft` on each machine; `clean` removes only that di
     python tools/deploy.py status      # launcher LIST of every machine
     python tools/deploy.py tunnels     # keep the SSH tunnels open (foreground, Ctrl+C to stop)
     python tools/deploy.py down        # kill nodes and launchers
+    python tools/deploy.py check       # copy every node's data here and run the invariant checker
     python tools/deploy.py clean       # remove ~/bidraft (after `down`)
 Add `--dry-run` to print the commands instead of running them, `--demo` for demo autoscale
 thresholds (high 6 watchers, sustain 4 s).
@@ -16,9 +17,11 @@ thresholds (high 6 watchers, sustain 4 s).
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -147,6 +150,21 @@ def cmd_clean(plan: DeployPlan, r: Runner) -> None:
         print("cleaned", m.alias)
 
 
+def cmd_check(plan: DeployPlan, r: Runner) -> int:
+    """Copy the data directory of every voter to the laptop and run the invariant checker."""
+    with tempfile.TemporaryDirectory(prefix="bidraft-check-") as tmp:
+        for m in plan.machines:
+            proc = subprocess.run([*SSH, m.alias, "tar -C ~/bidraft/data -cf - %s" % m.node_id],
+                                  capture_output=True, check=False)
+            if proc.returncode != 0:
+                raise SystemExit("could not read the data of %s: %s"
+                                 % (m.node_id, proc.stderr.decode(errors="replace")[:200]))
+            with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+                tar.extractall(tmp, filter="data")
+        return subprocess.run([sys.executable, "-m", "bidraft.checker", tmp], cwd=ROOT,
+                              check=False).returncode
+
+
 def cmd_tunnels(plan: DeployPlan) -> None:
     """Hold all SSH tunnels open until Ctrl+C."""
     procs = [subprocess.Popen(plan.tunnel_command(m)) for m in plan.machines]
@@ -164,7 +182,8 @@ def cmd_tunnels(plan: DeployPlan) -> None:
 def main() -> None:
     """Parse arguments and run the chosen step."""
     p = argparse.ArgumentParser(description="Deploy BidRaft to the svm machines")
-    p.add_argument("cmd", choices=["files", "sync", "up", "status", "tunnels", "down", "clean"])
+    p.add_argument("cmd", choices=["files", "sync", "up", "status", "tunnels", "down", "check",
+                                   "clean"])
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--demo", action="store_true", help="demo autoscale thresholds")
     p.add_argument("--no-autoscale", action="store_true",
@@ -187,6 +206,8 @@ def main() -> None:
         cmd_tunnels(plan)
     elif args.cmd == "down":
         cmd_down(plan, runner)
+    elif args.cmd == "check":
+        sys.exit(cmd_check(plan, runner))
     else:
         cmd_clean(plan, runner)
 
