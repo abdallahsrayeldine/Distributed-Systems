@@ -114,6 +114,12 @@ boot id, uptime, interfaces) show `svm-11`, `svm-11-2` and `svm-11-3` are three 
 Python 3.10.12 on each, 4 CPUs, 8 GB RAM. So D21 resolved to the plan's own machines, melkki is not needed, V10 withdrawn,
 D20 confirmed. Lesson: node identity must never be derived from the hostname (all three say `svm-11`).
 
+**Autonomy granted; S0b done (D24).** The user asked me to work autonomously and ask only when extremely important.
+GitHub's Actions API still answers 404 (private repo), so CI could not be read; I did not extract tokens from the
+credential manager. Substitute gate: the repo was shipped to svm-11 as a git bundle and the whole suite ran there on
+Python 3.10.12 (15 passed; pip and git work there). Port test on 47001 (throwaway listeners, 45 s, cleaned up
+afterwards): all svm-to-svm paths work, the laptop cannot reach the svm IPs directly, so tunnels are required.
+
 **Hurdle (ISSUE-005).** A scripted edit with PowerShell `Set-Content -Encoding utf8` wrote a BOM into `pyproject.toml`,
 `ci.yml`, `CLAUDE.md` and `SPECS.md`; pytest could not even start. Reproduced with a new guard test, stripped the BOMs,
 all 15 tests green.

@@ -46,6 +46,15 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Status: fixed
 - Lesson: observe the first CI run; add jobs together with the tests they run, or make them tolerant on purpose.
 
+## ISSUE-006: `pkill -f <name>` over SSH kills its own shell
+- Date found / by: 2026-12-02, assistant during S0b cleanup
+- Symptom: `ssh host 'pkill -f porttest.py; rm ...'` exited 255 and the `rm` never ran, leaving files behind.
+- Root cause: the remote shell's command line contains the pattern, so `pkill -f` matched and killed the shell itself.
+- Fix (commit): cleanup redone without `pkill -f`. Design consequence: the per-machine launcher must find node processes by **pidfile** (and verify the command line of that pid), never by pattern matching.
+- Regression test: n/a for the one-off cleanup; the guard is the launcher test `tests/unit/launcher/test_kill_by_pidfile.py` (due in S7)
+- Status: wontfix (one-off operational slip; the real guard lands with the launcher in S7, tracked in IMPLEMENTATION_PLAN S7)
+- Lesson: never match processes by name on shared machines; also never kill by pattern when other students' processes exist on the same host.
+
 ## ISSUE-005: UTF-8 BOM written by PowerShell broke pyproject.toml
 - Date found / by: 2026-12-02, assistant while raising the Python floor with scripted edits
 - Symptom: `pytest` aborted with `pyproject.toml: Invalid statement (at line 1, column 1)`; CI YAML, `CLAUDE.md` and `SPECS.md` had the same hidden byte.
