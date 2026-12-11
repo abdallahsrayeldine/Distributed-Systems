@@ -2,7 +2,7 @@
 
 Covers: a full auction (create, deposit, proxy bids, close, settle), redirect from followers,
 idempotent resend, leader failover and restart catch-up, edge forwarding, STATUS/METRICS/LOG_TAIL,
-and the checker over the resulting data directories (invariants 1-7).
+group commit and early reject, and the checker over the resulting data directories (invariants 1-7).
 """
 from __future__ import annotations
 
@@ -384,6 +384,68 @@ def test_fresh_reads_never_return_stale_data(tmp_path: Path) -> None:
                                    fresh=True)
             assert not cut["ok"] and cut["code"] == "UNAVAILABLE"
             leader.faults.apply_rule("heal")
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())
+
+
+def test_concurrent_bids_are_group_committed_and_hopeless_ones_never_reach_the_log(
+        tmp_path: Path) -> None:
+    """S24: many clients bidding at once share durable writes (group_commits < proposals) and
+    a bid below the price is refused by the gateway without a log entry; the checker passes."""
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            aid = await create(c, start_price=10)
+            users = ["u%d" % i for i in range(12)]
+            deposits = await asyncio.gather(*(
+                c.client(u).write("DEPOSIT", user=u, amount=500) for u in users))
+            assert all(r["ok"] for r in deposits)
+            bids = await asyncio.gather(*(
+                c.client(u).write("PLACE_BID", auction_id=aid, user=u, max=20 + 10 * k)
+                for k, u in enumerate(users)))
+            assert all(r["code"] in ("OK", "BID_TOO_LOW") for r in bids), bids
+            assert leader.state.get_auction(aid)["leader"] == "u11"
+            raft = leader.raft
+            assert raft is not None
+            st = raft.status()["stats"]
+            assert st["group_commits"] < st["proposals"], st
+            last = raft.last_index
+            low = await c.client("u0").write("PLACE_BID", auction_id=aid, user="u0", amount=11)
+            assert low["code"] == "BID_TOO_LOW" and "index" not in low
+            assert raft.last_index == last and leader.gateway.stats["early_rejects"] >= 1
+            await c.wait_converged()
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())
+
+
+def test_an_edge_refuses_a_hopeless_bid_without_asking_the_leader(tmp_path: Path) -> None:
+    """S24: early reject also runs on an edge node before it forwards."""
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path, edges=1)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            aid = await create(c, start_price=10)
+            edge = c.nodes[c.edge_ids[0]]
+            await c.wait_for(lambda: edge.state.get_auction(aid) is not None, 10,
+                             "the edge to apply the auction")
+            raft = leader.raft
+            assert raft is not None
+            last = raft.last_index
+            via_edge = c.client("bob", nodes=c.edge_ids)
+            low = await via_edge.write("PLACE_BID", auction_id=aid, user="bob", amount=3)
+            assert low["code"] == "BID_TOO_LOW" and low["from"] == c.edge_ids[0], low
+            assert raft.last_index == last and edge.gateway.stats["early_rejects"] == 1
+            ok = await via_edge.write("PLACE_BID", auction_id=aid, user="bob", amount=12)
+            assert ok["ok"], ok
         finally:
             await c.stop()
         verify(c)

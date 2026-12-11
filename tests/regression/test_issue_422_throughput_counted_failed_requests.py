@@ -41,3 +41,16 @@ def test_a_refused_but_committed_bid_is_throughput(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(UserClient, "write", refused)
     r = asyncio.run(run_bids(cluster(), workers=1, duration_s=0.3, auctions=["a1"]))
     assert r["committed_per_s"] > 0 and r["accepted_per_s"] == 0
+
+
+def test_an_early_rejected_bid_is_counted_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S24 (D35): the gateway refuses a hopeless bid before the log (no index); the load
+    generator reports it as `early_rejected` and keeps it out of `logged_latency_ms`."""
+    async def early(self: UserClient, *_a: Any, **_k: Any) -> dict[str, Any]:
+        await asyncio.sleep(0.01)
+        return {"ok": False, "code": "BID_TOO_LOW"}
+
+    monkeypatch.setattr(UserClient, "write", early)
+    r = asyncio.run(run_bids(cluster(), workers=1, duration_s=0.3, auctions=["a1"]))
+    assert r["early_rejected"] == r["sent"] > 0 and r["committed_per_s"] == 0
+    assert r["logged_latency_ms"]["count"] == 0 and r["latency_ms"]["count"] == r["sent"]

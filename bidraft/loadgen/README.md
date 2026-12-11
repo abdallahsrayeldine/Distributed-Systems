@@ -4,7 +4,7 @@ Load generator and measurements for `docs/RESULTS.md` (a user-side program, like
 
 | File | Content |
 |---|---|
-| `runner.py` | `run_bids` (closed-loop bidders: committed bids/s, p50/p95/max latency, outcome codes) and `sweep` (growing concurrency) |
+| `runner.py` | `run_bids` (closed-loop bidders: committed bids/s, p50/p95/max latency, outcome codes; since S24 `early_rejected` (refused by the gateway before the log) and `logged_latency_ms` (replies with a log index only)) and `sweep` (growing concurrency) |
 | `watch.py` | `run_watchers`: N watchers spread over chosen nodes (voters only, or with edge nodes); time from sending a bid to a watcher receiving its BID event |
 | `failover.py` | `measure_failover`: kill the leader (caller supplies `kill`), report the outage a writing client sees and the new leader's own `failover_ms` |
 | `stats.py` | exact nearest-rank percentiles (ISSUE-308) |

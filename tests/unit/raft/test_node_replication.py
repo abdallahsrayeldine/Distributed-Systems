@@ -297,3 +297,32 @@ def test_on_role_change_fires_with_new_role_and_term():
     rig.node.on_role_change = lambda role, term: seen.append((role, term))
     rig.elect()
     assert seen == [(Role.CANDIDATE, 1), (Role.LEADER, 1)]
+
+
+def test_propose_many_writes_one_batch_with_one_storage_append():
+    """Group commit (D35, S24): one durable write and one APPEND_ENTRIES per peer for the batch."""
+    storage = MemoryStorage()
+    calls: list[int] = []
+    real_append = storage.append
+    storage.append = lambda entries: (calls.append(len(entries)), real_append(entries))[1]  # type: ignore[method-assign]
+    rig = Rig(storage=storage)
+    rig.elect(now=5000)
+    rig.take()
+    calls.clear()
+    items = [("SET", {"key": "a", "value": i}, f"r{i}") for i in range(3)]
+    assert rig.node.propose_many(items, 4000) == [2, 3, 4]   # clock behind: ts stays monotone
+    assert calls == [3]
+    assert [rig.node.entry(i).ts for i in (2, 3, 4)] == [5000] * 3  # type: ignore[union-attr]
+    sent = rig.take(rpc.APPEND_ENTRIES)
+    assert sorted(d for d, _ in sent) == ["n2", "n3"]
+    assert all([e["index"] for e in m["entries"]] == [2, 3, 4] for _, m in sent)  # pipelined
+    st = rig.node.status()["stats"]
+    assert st["group_commits"] == 1 and st["proposals"] == 3   # the NOOP is not a proposal
+
+
+def test_propose_many_on_a_follower_or_with_nothing():
+    follower = Rig()
+    assert follower.node.propose_many([("SET", {}, "r")], 5) is None
+    rig = Rig()
+    rig.elect()
+    assert rig.node.propose_many([], 1) == []

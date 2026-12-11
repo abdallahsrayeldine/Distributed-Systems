@@ -37,7 +37,7 @@ from bidraft.state_machine.model import (
     Auction,
     Bid,
 )
-from bidraft.state_machine.proxy import BidDecision, evaluate_bid
+from bidraft.state_machine.proxy import BidDecision, evaluate_bid, min_next_bid
 from bidraft.state_machine.results import Result, reject
 from bidraft.state_machine.validate import get_int, get_name, get_pos_int
 
@@ -417,6 +417,33 @@ class AuctionState:
         return result
 
     # ---------------------------------------------------------------- queries
+
+    def early_reject(self, kind: str, data: dict[str, Any]) -> Result | None:
+        """Gateway pre-check for a PLACE_BID (D35, S24), read-only: a rejection, or None.
+
+        Only bids that applying later would certainly reject, judged on any replica's applied
+        state (which may lag): the auction is no longer open (a closed auction never reopens),
+        the user is the seller, or the value is below what a non-leader must bid now (an open
+        auction's price never falls, and a user who later leads holds a maximum above it, so a
+        resend is still refused). The checks run in ``_apply_bid``'s order, so before the
+        deadline the code is the one the log would give now. Everything else, malformed
+        requests included, goes through the log as before."""
+        if kind != "PLACE_BID":
+            return None
+        auction = self.auctions.get(str(data.get("auction_id")))
+        value = data.get("max", data.get("amount"))
+        user = data.get("user")
+        if (auction is None or not isinstance(user, str) or isinstance(value, bool)
+                or not isinstance(value, int) or value <= 0):
+            return None
+        if auction.status != OPEN:
+            return reject(results.AUCTION_CLOSED, auction_id=auction.id, deadline=auction.deadline)
+        if user == auction.seller:
+            return reject(results.SELLER_CANNOT_BID, auction_id=auction.id)
+        if user != auction.leader and value < min_next_bid(auction):
+            return reject(results.BID_TOO_LOW, auction_id=auction.id, price=auction.price,
+                          min_bid=min_next_bid(auction))
+        return None
 
     def auctions_due(self, now_ms: int) -> list[str]:
         """Ids of open auctions whose deadline is at or before ``now_ms`` (leader appends CLOSE)."""

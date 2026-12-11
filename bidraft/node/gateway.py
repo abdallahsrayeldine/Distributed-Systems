@@ -8,9 +8,15 @@ Role (CONTRACTS 8): CREATE_AUCTION, DEPOSIT and PLACE_BID arrive at any node.
   entry and replies when that log index has been applied, with the state machine's result and
   the log index. If leadership is lost first it answers `NOT_LEADER`; after `timeout_s` it
   answers `TIMEOUT`, and the client resends the same request id, which is safe.
+* Early reject (D35, S24): the leader, and an edge before forwarding, answer a bid that can never
+  succeed (`AuctionState.early_reject`: auction closed, bidder is the seller, or below the price
+  plus increment) at once, without a log entry and without an `index`.
+* Group commit (D35, S24): writes that arrive in the same event-loop turn are proposed together
+  with one `RaftNode.propose_many` (one fsync, one APPEND_ENTRIES round).
 
-Flow: `Node` handler -> `Gateway.handle_write` -> `RaftNode.propose` ... commit ... `on_applied`
-resolves the waiting request. The class has no sockets: forwarding is an injected coroutine.
+Flow: `Node` handler -> `Gateway.handle_write` -> `_propose` (batch) -> `_flush` ->
+`RaftNode.propose_many` ... commit ... `on_applied` resolves the waiting request. The class has
+no sockets: forwarding is an injected coroutine.
 """
 from __future__ import annotations
 
@@ -77,7 +83,12 @@ class Gateway:
         self._inflight: dict[str, int] = {}      # req_id -> log index we proposed it at
         self.req_index: dict[str, int] = {}      # req_id -> index of its first application
         self.inflight_count = 0
-        self.stats = {"writes": 0, "proposed": 0, "replayed": 0, "not_leader": 0, "timeouts": 0}
+        self.stats = {"writes": 0, "proposed": 0, "replayed": 0, "not_leader": 0, "timeouts": 0,
+                      "early_rejects": 0, "batches": 0, "max_batch": 0}
+        # Group commit (D35, S24): writes that arrive in the same event-loop turn are proposed
+        # together, so they share one fsync and one round of APPEND_ENTRIES.
+        self._batch: list[tuple[str, dict[str, Any], str]] = []
+        self._batch_futs: dict[str, asyncio.Future[int | None]] = {}
 
     # ------------------------------------------------------------------ state
 
@@ -150,9 +161,64 @@ class Gateway:
         finally:
             self.inflight_count -= 1
 
+    def _precheck(self, rid: str, msg: dict[str, Any]) -> dict[str, Any] | None:
+        """A stored answer for a resend, or an early rejection (D35, S24), or None."""
+        stored = self.state.stored_result(rid)
+        if stored is not None:
+            self.stats["replayed"] += 1
+            return self._result(rid, stored.clone(duplicate=True, drop_events=True),
+                                self.req_index.get(rid))
+        early = self.state.early_reject(str(msg["type"]), msg)
+        if early is not None:
+            self.stats["early_rejects"] += 1
+            return self._result(rid, early, None)
+        return None
+
+    def _propose(self, etype: str, data: dict[str, Any], rid: str) -> asyncio.Future[int | None]:
+        """Queue one entry for the next group commit; the future gets its index (None if this
+        node is no longer leader). A resend of a queued id shares the first one's future."""
+        fut = self._batch_futs.get(rid)
+        if fut is not None:
+            return fut
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self._batch_futs[rid] = fut
+        self._batch.append((etype, data, rid))
+        if len(self._batch) == 1:
+            loop.call_soon(self._flush)
+        return fut
+
+    def _flush(self) -> None:
+        """Propose everything queued in this loop turn with one `propose_many`."""
+        batch, futs = self._batch, self._batch_futs
+        self._batch, self._batch_futs = [], {}
+        if not batch:
+            return
+        try:
+            indexes = self.raft.propose_many(batch, self._now())
+        except Exception as exc:   # e.g. the disk write failed: every writer gets the error
+            for fut in futs.values():
+                if not fut.done():
+                    fut.set_exception(exc)
+            return
+        self.stats["batches"] += 1
+        self.stats["max_batch"] = max(self.stats["max_batch"], len(batch))
+        for k, (_, _, rid) in enumerate(batch):
+            index = None if indexes is None else indexes[k]
+            if index is not None:
+                # Recorded now, not when the writer resumes, so a resend in between waits on
+                # this entry instead of proposing it again.
+                self._inflight[rid] = index
+            fut = futs[rid]
+            if not fut.done():
+                fut.set_result(index)
+
     async def _forward_to_leader(self, msg: dict[str, Any]) -> dict[str, Any]:
         """Edge node: pass the request on to the leader and relay what comes back."""
         rid = str(msg["req_id"])
+        pre = self._precheck(rid, msg)
+        if pre is not None:
+            return pre
         leader = self.raft.leader_id
         if leader is None or self._forward is None:
             return self.not_leader(rid)
@@ -172,21 +238,20 @@ class Gateway:
             return self.not_leader(rid, raft.leader_id)
         if not self.ready():
             return self.not_leader(rid)
-        stored = self.state.stored_result(rid)
-        if stored is not None:
-            self.stats["replayed"] += 1
-            return self._result(rid, stored.clone(duplicate=True, drop_events=True),
-                                self.req_index.get(rid))
+        pre = self._precheck(rid, msg)
+        if pre is not None:
+            return pre
         index = self._inflight.get(rid)
         if index is None:
             etype, data = to_entry(msg, self._increment)
-            index = raft.propose(etype, data, rid, self._now())
+            # shielded: a resend may share this future, and cancelling one writer must not
+            # cancel the other
+            index = await asyncio.shield(self._propose(etype, data, rid))
             if index is None:
                 return self.not_leader(rid, raft.leader_id)
             self.stats["proposed"] += 1
-            self._inflight[rid] = index
             stored = self.state.stored_result(rid)
-            if stored is not None:   # single-voter cluster: committed and applied synchronously
+            if stored is not None:   # already applied (a single voter commits synchronously)
                 self._inflight.pop(rid, None)
                 return self._result(rid, stored, index)
         fut: asyncio.Future[tuple[LogEntry, Result]] = asyncio.get_running_loop().create_future()
