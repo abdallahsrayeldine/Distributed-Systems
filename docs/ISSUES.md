@@ -468,3 +468,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_428_read_index_counted_an_answer_sent_before_the_read.py
 - Status: fixed
 - Lesson: "after" in milliseconds is not "after"; order events with a value that is strictly increasing, not with a coarse clock.
+
+## ISSUE-429: the dashboard UI test failed when a ticker time contained "40"
+- Date found / by: 2026-12-11, CI `dashboard-ui` job on the S25 branch
+- Symptom: `test_user_flow_deposit_create_bid_reject_proxy_and_live_update` failed with `'40' in ...` although no maximum was shown: the ticker line's time was `20:16:40`.
+- Root cause: the test checked that the hidden maximum 40 never appears by searching the whole ticker text, which includes clock times.
+- Fix (commit): the test removes `hh:mm[:ss]` times before searching (`tests/ui/text.without_times`). No product change.
+- Regression test: tests/regression/test_issue_429_ticker_time_looked_like_the_hidden_maximum.py::test_times_are_removed_but_amounts_are_kept
+- Status: fixed
+- Lesson: when asserting that a number never appears in rendered text, remove other numbers (times, ids) first.
