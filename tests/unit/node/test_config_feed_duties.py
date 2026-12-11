@@ -34,6 +34,7 @@ def test_config_loads_and_rejects_unknown_keys(tmp_path: Path) -> None:
     {"id": "n1", "role": "boss", "peers": {"a": {}}},
     {"id": "n1"},                                   # neither name server nor peers
     {"id": "n1", "peers": {"a": {}}, "expected_voters": 0},
+    {"id": "n1", "peers": {"a": {}}, "zone": 3},    # D35: zone is a label (string)
 ])
 def test_config_rejects_unusable_values(raw: dict[str, Any]) -> None:
     with pytest.raises(ValueError):

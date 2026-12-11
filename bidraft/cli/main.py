@@ -21,6 +21,7 @@ from typing import Any
 
 from bidraft.cli.client import UserClient
 from bidraft.cli.cluster import Cluster
+from bidraft.cli.srv import discover
 
 CODES = {"red": "31", "green": "32", "yellow": "33", "blue": "34", "dim": "2", "bold": "1"}
 
@@ -39,6 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--node", help="host:port of one node (alternative to --cluster)")
     p.add_argument("--user", default="user", help="your user name (no password: plan scope)")
     p.add_argument("--entry", help="node id to talk to first (default: all in file order)")
+    p.add_argument("--zone", help="your zone: nodes are ordered by the name server's SRV records "
+                                  "(your zone first, less loaded nodes more often; D35); falls "
+                                  "back to file order if the name server does not answer")
     p.add_argument("--confirmed-file", type=Path,
                    help="append {req_id,index} of every confirmed write (input for the checker)")
     p.add_argument("--json", action="store_true", help="print raw JSON replies")
@@ -158,6 +162,8 @@ async def run(args: argparse.Namespace) -> int:
     """Execute the chosen sub-command."""
     cluster = load_cluster(args)
     entry = [args.entry] if args.entry else None
+    if entry is None and args.zone is not None:
+        entry = await discover(cluster, args.zone, user=args.user)
     client = UserClient(args.user, cluster, entry)
     fresh: dict[str, Any] = {"fresh": True} if args.fresh else {}
     try:
@@ -213,7 +219,7 @@ async def run(args: argparse.Namespace) -> int:
             print("%s: %s" % (who, reply.get("data", {}).get("balance")))
             return 0
         if args.cmd == "watch":
-            node = args.entry or cluster.node_ids()[0]
+            node = args.entry or (entry or cluster.node_ids())[0]
             print(paint("watching %s via %s (Ctrl+C to stop)" % (args.auction_id, node), "dim"))
             async for msg in client.watch(args.auction_id, node, args.since):
                 print(fmt_event(msg), flush=True)

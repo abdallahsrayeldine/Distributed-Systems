@@ -34,7 +34,9 @@ Values marked *tunable* live in config, never in code.
 | Spec | Value | Source |
 |---|---|---|
 | Name server | one process, high port | Plan 4 |
-| Record | SRV-style: role (voter/edge), target address, port, priority, weight, TTL | Plan 4, Dec. D07 |
+| Record | SRV-style: role (voter/edge), target address, port, priority, weight, TTL, zone | Plan 4, Dec. D07 |
+| Zones | node config `zone` = its svm machine (a label for placement: the VMs may share hardware); `deploy.py` refuses a layout where one zone holds a majority of voters and warns when losing one zone leaves less than a quorum (the 4-voter layout 2/1/1; 3 = 1/1/1 and 5 = 2/2/1 pass) | D35, S25 |
+| Local load balancer | no balancer process: `LOOKUP` with the client's `zone` gives priority 0 to nodes there and 1 to the rest; weight = round(100 * 10 / (10 + load)), at least 1, load (watchers + writes in flight) from each `HEARTBEAT`; clients order by RFC 2782 (lowest priority, weighted random) for reads, watchers and the first write attempt (writes then follow `NOT_LEADER`). CLI `--zone`, loadgen `watch --srv [--zone]`; without an answering name server (1 s timeout) the `cluster.json` order is used | D35, S25 |
 | TTL | at most 60 s | Plan 4 |
 | Heartbeat | every few seconds (default 5 s, *tunable*); removed after 3 missed | Plan 4 |
 | Bootstrap | wait until 3 voters are listed, then start Raft | Plan 4 |

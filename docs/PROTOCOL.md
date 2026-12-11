@@ -101,7 +101,7 @@ Required fields: `term`, `success`, `match_index`, `conflict_index`, `load`, `ec
 ## Name server (plan Section 4)
 
 ### REGISTER
-Register a node (SRV-style record) with the name server. From **node** to **name server**.
+Register a node (SRV-style record) with the name server; optional `zone` is the node's failure domain (D35). From **node** to **name server**.
 Required fields: `node_id`, `role`, `host`, `port`.
 
 ```json
@@ -113,12 +113,13 @@ Required fields: `node_id`, `role`, `host`, `port`.
   "role": "voter",
   "host": "128.214.11.91",
   "port": 47001,
-  "ttl_s": 30
+  "ttl_s": 30,
+  "zone": "svm-11"
 }
 ```
 
 ### HEARTBEAT
-Keep the record alive; three missed heartbeats remove it. From **node** to **name server**.
+Keep the record alive; three missed heartbeats remove it. Optional `load` (watchers plus writes in flight) lowers the node's SRV weight (D35). From **node** to **name server**.
 Required fields: `node_id`.
 
 ```json
@@ -126,19 +127,21 @@ Required fields: `node_id`.
   "type": "HEARTBEAT",
   "from": "n1",
   "req_id": "n1-2",
-  "node_id": "n1"
+  "node_id": "n1",
+  "load": 12
 }
 ```
 
 ### LOOKUP
-Look up addresses (SRV-style query); the reply lists records with priority, weight, port and ttl. From **node or user** to **name server**.
+Look up addresses (SRV-style query); the reply lists records with priority, weight, port, ttl and zone. With the caller's `zone`, nodes there get priority 0 and the others 1 (D35). From **node or user** to **name server**.
 
 ```json
 {
   "type": "LOOKUP",
   "from": "alice",
   "req_id": "alice-1",
-  "role": "voter"
+  "role": "voter",
+  "zone": "svm-11-2"
 }
 ```
 

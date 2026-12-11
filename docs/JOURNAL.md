@@ -306,3 +306,23 @@ shares a batched id with a resend no longer cancels the resend (`asyncio.shield`
 path had no test. The load generator now reports early rejects apart (`early_rejected`) and gives
 `logged_latency_ms` for replies with a log index, so E4 measures group commit without the cheap
 refusals mixed in. The checker needed no change: it records only accepted writes with an index.
+
+## 2026-12-11: S25 zones and client-side load balancing
+Every node config now has a `zone`; `deploy.py` sets it to the node's svm machine, which is only a
+label (the VMs may share hardware), the same honesty as the simulated regions. The layout rule
+checks what a zone failure does, not just "a majority in one zone": `deploy.py` refuses a layout
+where one zone holds a majority of voters and warns when losing one zone still leaves less than a
+quorum. With our layouts 3 voters (1/1/1) and 5 voters (2/2/1) pass and 4 voters (2/1/1) warns,
+which the plan text now says. The check is a pure function called by `deploy.py`, not by
+`DeployPlan` itself, so small test layouts still build.
+
+The load balancer is the name server's SRV records, used as SRV is meant to be: nodes register
+their zone (in both registration paths, so a name-server restart does not lose it) and report their
+load in every heartbeat; a `LOOKUP` that names the client's zone gets priority 0 for nodes there
+and 1 for the rest, and a weight that falls with load. Clients order nodes by RFC 2782. There is no
+balancer process, so no extra hop and no new single point of failure, and the name server stays
+optional: without an answer within 1 s the `cluster.json` order is used, and a known address (the
+laptop's SSH tunnels) is never replaced by a record. The CLI has `--zone`; the load generator can
+place watchers by SRV (`watch --srv`) and reports where they went, so the effect can be measured.
+A test shows the spread: with weights 100 and 10 in the client's zone about 91% of watchers pick
+the idle node and none leave the zone.

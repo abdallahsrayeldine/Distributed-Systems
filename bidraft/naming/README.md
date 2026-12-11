@@ -6,9 +6,9 @@ not the DNS wire protocol). One fixed process on a high port; it stores addresse
 
 | File | Content |
 |---|---|
-| `registry.py` | `Registry`: pure logic, injected time. Records have `node_id, role (voter/edge), host, port, priority, weight, ttl_s (<= 60)`. A node that misses 3 heartbeats is removed. |
+| `registry.py` | `Registry`: pure logic, injected time. Records have `node_id, role (voter/edge), host, port, priority, weight, ttl_s (<= 60), zone`. A node that misses 3 heartbeats is removed. Local load balancing (D35): `priority` is 0 for nodes in the zone a `LOOKUP` names (all 0 without one), 1 otherwise; `weight` = round(100 * 10 / (10 + load)), at least 1, from the load in the last heartbeat. Bad `zone` or `load` values are `INVALID` |
 | `server.py` | `NameServer`: wraps the registry in `transport.MessageServer`, expires silent nodes in the background |
-| `client.py` | `NameClient`: `register`, `heartbeat`, `lookup`, `wait_for_voters(n)` (bootstrap like Consul's `bootstrap_expect`), `keep_alive` |
+| `client.py` | `NameClient`: `register` (with `zone`), `heartbeat` (with `load`), `lookup` (with the caller's `zone`), `wait_for_voters(n)` (bootstrap like Consul's `bootstrap_expect`), `keep_alive` (re-registers with the same zone) |
 | `__main__.py` | `python -m bidraft.naming --port 47002 --heartbeat-interval 5` |
 
 ## Messages

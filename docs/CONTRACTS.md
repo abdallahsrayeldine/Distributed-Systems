@@ -276,6 +276,10 @@ election_timeout_max_ms), `tick_ms` (default 10).
 **Start-up (plan Section 4).** Register with the name server and wait until `expected_voters` voters are listed (or use
 `peers`); start Raft with that voter list (an edge node starts as a learner and registers as `edge`); re-register via
 `NameClient.keep_alive`. If the name server is unreachable *after* start-up the node keeps running.
+Both registration paths (start-up and the re-register in `keep_alive`) send the node's `zone`, and every
+heartbeat carries its `load` (D35, S25). The name server turns them into SRV `priority` (0 = the zone a
+`LOOKUP` names, else 1) and `weight` (`naming.registry.weight_for`); clients order nodes with
+`bidraft.cli.srv.srv_order` (RFC 2782).
 
 **Gateway.** `CREATE_AUCTION`, `DEPOSIT`, `PLACE_BID` are write requests.
 - Non-leader voter: `NOT_LEADER` with `leader` = `{id,host,port}` from the voter list (or null).

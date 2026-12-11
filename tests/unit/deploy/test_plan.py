@@ -132,3 +132,37 @@ def test_three_voters_remain_the_default_and_other_counts_are_refused() -> None:
         DeployPlan(voters=2)
     with pytest.raises(ValueError):
         DeployPlan(voters=8)
+
+
+# ------------------------------------------------------------------ zones (D35, S25)
+def test_every_node_config_names_its_machine_as_zone() -> None:
+    plan = DeployPlan(voters=5)
+    for mb in plan.members:
+        assert NodeConfig.from_dict(plan.node_config(mb)).zone == mb.machine.alias
+    assert NodeConfig.from_dict(plan.edge_template(plan.machines[2])).zone == "svm-11-3"
+
+
+def test_zone_rule_for_the_real_layouts() -> None:
+    from bidraft.deploy.plan import zone_problems
+    assert zone_problems(DeployPlan().voter_zones()) == ([], [])
+    errors, warnings = zone_problems(DeployPlan(voters=4).voter_zones())
+    assert errors == [] and len(warnings) == 1 and "svm-11'" in warnings[0]
+    assert zone_problems(DeployPlan(voters=5).voter_zones()) == ([], [])
+
+
+def test_a_zone_with_a_majority_of_voters_is_an_error() -> None:
+    from bidraft.deploy.plan import zone_problems
+    errors, _ = zone_problems({"n1": "a", "n2": "a", "n3": "b"})
+    assert len(errors) == 1 and "majority" in errors[0]
+    errors, _ = zone_problems({"n1": "a"})
+    assert errors                      # one voter: its zone is the whole cluster
+
+
+def test_deploy_refuses_a_bad_layout_and_warns_for_four_voters(capsys) -> None:
+    from bidraft.deploy import Machine
+    from tools.deploy import check_zones
+    check_zones(DeployPlan(voters=4))
+    assert "warning" in capsys.readouterr().err
+    two = (Machine("a", "10.0.0.1", 0, "n1"), Machine("b", "10.0.0.2", 1, "n2"))
+    with pytest.raises(SystemExit):
+        check_zones(DeployPlan(machines=two, voters=3))

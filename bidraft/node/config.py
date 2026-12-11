@@ -44,6 +44,7 @@ class NodeConfig:
     bootstrap_wait_s: float = 3.0    # a node that joined before waits this long for the name server
     seed: int | None = None
     autoscale: dict[str, Any] = field(default_factory=dict)
+    zone: str = ""                   # failure domain label (D35, S25): one svm machine per zone
 
     def __post_init__(self) -> None:
         """Reject configurations that can never work."""
@@ -57,6 +58,8 @@ class NodeConfig:
             raise ValueError("expected_voters must be >= 1")
         if self.tick_ms < 1:
             raise ValueError("tick_ms must be >= 1")
+        if not isinstance(self.zone, str):
+            raise ValueError("zone must be a string")
         AutoscaleConfig.from_dict(self.autoscale)   # fail early on a bad autoscale section
 
     @property

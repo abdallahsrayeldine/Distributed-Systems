@@ -131,3 +131,48 @@ def test_calls_fail_cleanly_when_the_name_server_is_down():
             await client.close()
 
     run(scenario())
+
+
+def test_zone_survives_a_name_server_that_forgot_the_node_and_load_sets_the_weight():
+    """D35, S25: keep_alive re-registers with the zone, and heartbeats carry the load."""
+    async def scenario():
+        server = await started(interval_s=0.05)
+        client = NameClient("n1", "127.0.0.1", server.bound_port, timeout_s=0.5)
+        stop = asyncio.Event()
+        task = asyncio.ensure_future(client.keep_alive(
+            "n1", "voter", "127.0.0.1", 47001, 0.03, stop, zone="za", load=lambda: 10.0))
+        try:
+            assert await client.register("n1", "voter", "127.0.0.1", 47001, zone="za")
+            await asyncio.sleep(0.1)
+            server.registry.remove("n1")                  # name server "forgets" the node
+            await asyncio.sleep(0.2)
+            [rec] = await client.lookup("voter", zone="zb")
+            assert rec["zone"] == "za" and rec["priority"] == 1 and rec["weight"] == 50
+            [rec] = await client.lookup("voter", zone="za")
+            assert rec["priority"] == 0
+        finally:
+            stop.set()
+            await task
+            await client.close()
+            await server.stop()
+
+    run(scenario())
+
+
+def test_a_bad_load_or_zone_gets_invalid():
+    async def scenario():
+        server = await started()
+        client = NameClient("n1", "127.0.0.1", server.bound_port)
+        try:
+            msg = {"type": "HEARTBEAT", "node_id": "n1", "load": -5}
+            await client.register("n1", "voter", "127.0.0.1", 47001)
+            reply = await client._ask(msg.pop("type"), **msg)
+            assert reply["code"] == "INVALID"
+            reply = await client._ask("REGISTER", node_id="n2", role="voter", host="h",
+                                      port=1, zone=7)
+            assert reply["code"] == "INVALID"
+        finally:
+            await client.close()
+            await server.stop()
+
+    run(scenario())

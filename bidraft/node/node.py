@@ -252,7 +252,8 @@ class Node:
         # Heartbeats run for the whole life of the node: they also register us later if the name
         # server was down at start-up.
         self._tasks.append(asyncio.ensure_future(ns.keep_alive(
-            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
+            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event,
+            zone=cfg.zone, load=self.load)))
 
         async def join() -> list[dict[str, Any]]:
             while not await self._try_register(ns):
@@ -282,7 +283,8 @@ class Node:
     async def _try_register(self, ns: NameClient) -> bool:
         """One registration attempt; False when the name server cannot be reached."""
         try:
-            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port)
+            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port,
+                                     zone=self.cfg.zone)
         except (asyncio.TimeoutError, ConnectionError):
             return False
 

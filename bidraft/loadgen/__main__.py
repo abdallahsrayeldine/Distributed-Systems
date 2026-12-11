@@ -34,7 +34,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--duration", type=float, default=10.0)
     w = sub.add_parser("watch", help="event latency to many watchers")
     w.add_argument("--watchers", type=int, default=100)
-    w.add_argument("--nodes", required=True, help="comma separated node ids to watch through")
+    w.add_argument("--nodes", default="",
+                   help="comma separated node ids to watch through (required without --srv; "
+                        "with --srv it restricts the candidates)")
+    w.add_argument("--srv", action="store_true",
+                   help="place watchers with the name server's SRV records (D35) instead of "
+                        "round robin")
+    w.add_argument("--zone", help="the watchers' zone for --srv")
+    w.add_argument("--seed", type=int, default=0, help="seed of the SRV choice")
     w.add_argument("--workers", type=int, default=4)
     w.add_argument("--duration", type=float, default=15.0)
     f = sub.add_parser("failover", help="kill the leader once and measure the outage")
@@ -76,8 +83,9 @@ async def run(args: argparse.Namespace) -> dict[str, Any] | list[dict[str, Any]]
     if args.cmd == "sweep":
         return await sweep(cluster, [int(x) for x in args.levels.split(",")], args.duration, entry)
     if args.cmd == "watch":
-        return await run_watchers(cluster, args.watchers, args.nodes.split(","), args.workers,
-                                  args.duration, entry)
+        nodes = [n for n in args.nodes.split(",") if n]
+        return await run_watchers(cluster, args.watchers, nodes, args.workers, args.duration,
+                                  entry, srv=args.srv, zone=args.zone, seed=args.seed)
     return await measure_failover(cluster, launcher_kill(cluster, args.launcher),
                                   warmup_s=args.warmup)
 
