@@ -477,3 +477,13 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_429_ticker_time_looked_like_the_hidden_maximum.py::test_times_are_removed_but_amounts_are_kept
 - Status: fixed
 - Lesson: when asserting that a number never appears in rendered text, remove other numbers (times, ids) first.
+
+## ISSUE-430: an authentication test caught the builtin TimeoutError, which misses asyncio timeouts on 3.10
+- Date found / by: 2026-12-11, CI `tests (3.10)` job on the S27 branch (3.12 passed)
+- Symptom: three tests in `tests/unit/transport/test_auth_transport.py` failed on 3.10 with `asyncio.exceptions.TimeoutError` escaping `pytest.raises(TimeoutError)`.
+- Root cause: on Python 3.11+ `asyncio.TimeoutError` is the builtin `TimeoutError`; on 3.10 it is a separate class. The laptop runs 3.12, so the tests passed locally. No product code caught the bare name.
+- Fix (commit): the tests catch `asyncio.TimeoutError`; a hygiene test rejects a bare `TimeoutError` in any `except` or `pytest.raises` in `bidraft`, `tests` and `tools`.
+- Regression test: tests/regression/test_issue_430_bare_timeout_error_misses_asyncio_timeouts_on_310.py::test_timeouts_are_caught_as_asyncio_timeout_error
+- Status: fixed
+- Lesson: the laptop's Python is newer than the svm machines' (D20); catch `asyncio.TimeoutError` and let the 3.10 CI job decide.
+

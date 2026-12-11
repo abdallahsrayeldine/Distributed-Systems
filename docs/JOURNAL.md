@@ -396,3 +396,6 @@ replies), naming and launcher tests with a key, deploy-plan tests (path in every
 material) and scenarios. In the keyed-cluster scenario users write without a key, an edge pulls
 over signed FETCH, FAULT without the key is refused, and the log tail is redacted unless a signed
 request asks. A node with another key never commits anything and never disturbs the leader's term.
+
+The first CI run failed on 3.10 only (ISSUE-430): three new tests caught the builtin `TimeoutError`,
+which on 3.10 is not `asyncio.TimeoutError`. A hygiene test now rejects that pattern everywhere.

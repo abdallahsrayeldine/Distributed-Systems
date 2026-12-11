@@ -1,6 +1,7 @@
 """MessageServer and PeerClient with a cluster key (D35, S27), over real localhost sockets."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -75,7 +76,7 @@ def test_unsigned_or_wrongly_signed_control_messages_are_refused_before_the_hand
             assert r["code"] == "UNAUTHENTICATED"
             assert h.seen == [] and server.stats["unauthenticated"] == 2
             # a client with another key does not even accept the server's (validly signed) reply
-            with pytest.raises(TimeoutError):
+            with pytest.raises(asyncio.TimeoutError):
                 await wrong.request("s", msg("LIST", "c-3"), 0.5)
             assert h.seen == [] and wrong.stats["recv_unauthenticated"] == 1
         finally:
@@ -94,7 +95,7 @@ def test_unsigned_raft_messages_are_dropped_silently() -> None:
         try:
             bare.send("s", msg("APPEND_ENTRIES", "x-1", term=99, entries=[]))
             await wait_until(lambda: server.stats["unauthenticated"] == 1, 3.0, "the drop")
-            with pytest.raises(TimeoutError):
+            with pytest.raises(asyncio.TimeoutError):
                 await bare.request("s", msg("REQUEST_VOTE", "x-2", term=99), 0.5)
             assert h.seen == []
         finally:
@@ -127,7 +128,7 @@ def test_a_client_with_the_key_drops_unsigned_replies() -> None:
         server = await serve(h, None)                     # a server without the key
         c = client(server, KEY)
         try:
-            with pytest.raises(TimeoutError):
+            with pytest.raises(asyncio.TimeoutError):
                 await c.request("s", msg("STATUS", "c-1"), 0.5)
             assert c.stats["recv_unauthenticated"] == 1
             assert len(h.seen) == 1 and "auth" in h.seen[0]   # it accepted our signed request
