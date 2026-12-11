@@ -96,3 +96,20 @@ def test_unknown_outcome_prints_the_request_id_to_resend(monkeypatch, capsys):
     assert main(["--node", "127.0.0.1:1", "deposit", "5"]) == 1
     out = capsys.readouterr().out
     assert "UNKNOWN" in out and "--req-id x#3" in out
+
+
+def test_fresh_flag_asks_the_node_for_a_fresh_read(capsys):
+    with FakeNode(scripted) as node:
+        assert cli(node, "--fresh", "balance", "alice") == 0
+        assert cli(node, "balance", "bob") == 0
+    queries = [m for m in node.requests if m["type"] == "QUERY"]
+    assert queries[0].get("fresh") is True and "fresh" not in queries[1]
+
+
+def test_a_failed_fresh_read_is_reported(capsys):
+    async def unavailable(msg, reply):
+        await reply(result(False, "UNAVAILABLE", {"error": "no leader confirmed a read index"}))
+
+    with FakeNode(unavailable) as node:
+        assert cli(node, "--fresh", "auctions") == 1
+    assert "UNAVAILABLE" in capsys.readouterr().out

@@ -294,6 +294,13 @@ remembered so the same CLOSE/SETTLE is not appended every tick; the state machin
 by any node from its own applied state. `SUBSCRIBE {auction_id | "*", since}` keeps the connection open: the node first
 replays buffered events with `index > since`, then sends every new committed event as `EVENT {index, seq, event}`: `index` is the log index (the same on every node) and
 `seq` numbers the events one entry yields (0, 1, ...), so watchers order and de-duplicate by `(index, seq)`. Events come only from applied entries (committed).
+**Fresh reads (D35, S23).** `QUERY` with `fresh: true` is linearizable (Raft thesis 6.4, ReadIndex):
+the leader notes its commit index, sends one heartbeat round (`RaftNode.heartbeat_now`) and waits
+until a majority answered a message sent after that (`leadership_confirmed_since`); a follower or edge
+asks the leader with `READ_INDEX` (answer `RESULT` with `data.read_index`). The node then waits until
+it has applied that index (at most `commit_timeout_s`) and answers from its own state with
+`read_index` and `fresh: true`; otherwise `UNAVAILABLE`. A leader that is not ready, or cannot reach a
+majority, never answers a fresh read. Default reads stay fast and may be stale.
 
 **STATUS reply** (`RESULT.data`): `{node_id, role, term, leader, commit, applied, last_index, load, ready, voters,
 learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>}`.

@@ -126,9 +126,19 @@ SPECS: list[MessageSpec] = [
             leader={"id": "n1", "host": "128.214.11.91", "port": 47001})),
     MessageSpec(
         "QUERY", CLIENT, "user or dashboard", "any node",
-        "Read committed state from the node's local copy: `what` is auctions, auction or balance.",
+        "Read committed state from the node's local copy: `what` is auctions, auction or balance. "
+        "Default: fast, from what the node has applied (`applied` says how far). With "
+        "`fresh: true` the node first gets a read index confirmed by the leader and waits until "
+        "it has applied that far (ReadIndex, D35).",
         ("what",),
-        _ex("QUERY", "alice", "alice-4", what="auction", auction_id="a1"), added="V11"),
+        _ex("QUERY", "alice", "alice-4", what="auction", auction_id="a1", fresh=True),
+        added="V11"),
+    MessageSpec(
+        "READ_INDEX", CLIENT, "follower or edge node", "leader",
+        "Ask the leader for a read index: it notes its commit index, confirms with one heartbeat "
+        "round that it is still the leader, and answers `RESULT` with `data.read_index` (D35).",
+        (),
+        _ex("READ_INDEX", "n2", "n2-ri-1"), added="D35"),
     MessageSpec(
         "SUBSCRIBE", CLIENT, "watcher", "any node",
         "Watch one auction (or `*` for all). `since` replays committed events after that "

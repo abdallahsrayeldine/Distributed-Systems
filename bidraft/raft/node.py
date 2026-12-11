@@ -142,6 +142,7 @@ class RaftNode:
         self.peer_load: dict[str, float] = {}   # load each peer reported in its last reply
         self._last_sent: dict[str, int] = {}
         self._clock_offset: dict[str, int] = {}  # peer clock minus ours, from APPEND_REPLY
+        self._acked_sent: dict[str, int] = {}    # newest sent_ms of ours a peer answered
 
         self._listeners: list[Callable[[LogEntry, Any], None]] = []
         self.on_role_change: Callable[[Role, int], None] | None = None
@@ -290,6 +291,24 @@ class RaftNode:
             self._send_append(p, now_ms)
         return index
 
+    # ------------------------------------------------------------------ ReadIndex (D35, S23)
+    def heartbeat_now(self, now_ms: int) -> None:
+        """Leader: send a heartbeat (or pending entries) to every peer at once (ReadIndex round)."""
+        if self.role is not Role.LEADER:
+            return
+        self._now = now_ms
+        for p in self._peers():
+            self._send_append(p, now_ms)
+
+    def leadership_confirmed_since(self, since_ms: int) -> bool:
+        """True if a majority of voters (us included) answered a message we sent at or after
+        ``since_ms`` in our current term: we were still the leader after that moment, so a read
+        at the commit index noted before it is linearizable (Raft thesis 6.4)."""
+        if self.role is not Role.LEADER:
+            return False
+        acks = 1 + sum(1 for p in self._voter_peers() if self._acked_sent.get(p, -1) >= since_ms)
+        return acks >= self.quorum
+
     def add_learner(self, node_id: str) -> None:
         """Start replicating to an edge node (not logged; runtime configuration)."""
         if node_id in self.voters or node_id == self.node_id:
@@ -302,7 +321,7 @@ class RaftNode:
         """Stop replicating to an edge node."""
         self._learners.discard(node_id)
         for table in (self._next_index, self._match_index, self._last_heard, self._last_sent,
-                      self._clock_offset):
+                      self._clock_offset, self._acked_sent):
             table.pop(node_id, None)
         self.peer_load.pop(node_id, None)
 
@@ -403,6 +422,7 @@ class RaftNode:
         self.peer_load.clear()
         self._last_sent.clear()
         self._clock_offset.clear()
+        self._acked_sent.clear()
 
     def _init_peer(self, peer: str, now_ms: int) -> None:
         """Start tracking ``peer``: optimistic next_index (5.3), nothing known to match."""
@@ -586,6 +606,11 @@ class RaftNode:
         self._last_heard[src] = now_ms
         self.peer_load[src] = float(msg.get("load", 0) or 0)
         self._record_clock_offset(src, msg, now_ms)
+        echo = msg.get("echo_ms")
+        if isinstance(echo, int) and echo > self._acked_sent.get(src, -1):
+            # Any answer at our term (success or a log mismatch) means the peer still took us
+            # for its leader when it handled the message we sent at `echo`.
+            self._acked_sent[src] = echo
         if msg["success"]:
             match = min(int(msg["match_index"]), self.last_index)
             if match >= self._match_index[src]:

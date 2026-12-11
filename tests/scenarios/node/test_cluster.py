@@ -351,3 +351,41 @@ def test_leader_killed_just_before_a_deadline_gives_bidders_the_window_again(
         verify(c)
 
     run(scenario())
+
+
+def test_fresh_reads_never_return_stale_data(tmp_path: Path) -> None:
+    """D35/S23 ReadIndex: a lagging follower and a cut-off leader refuse a fresh read rather than
+    answer with old data; once caught up, followers and edges answer fresh reads themselves."""
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path, edges=1, commit_timeout_s=1.0)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            await c.wait_for(lambda: c.nodes["e1"].raft is not None
+                             and c.nodes["e1"].raft.leader_id is not None, 10, "edge to follow")
+            lagging, other = [n for n in c.voter_ids if n != leader.cfg.id]
+            alice = c.client("alice", nodes=c.voter_ids + c.edge_ids, entry=c.voter_ids)
+            leader.faults.apply_rule("drop_to", [lagging])          # lagging gets no entries
+            w = await alice.write("DEPOSIT", user="alice", amount=7)
+            assert w["ok"], w
+            fast = await alice.read("QUERY", node=lagging, what="balance", user="alice")
+            assert fast["data"]["balance"] == 0 and fast["data"]["applied"] < w["index"]
+            fresh = await alice.read("QUERY", node=lagging, what="balance", user="alice",
+                                     fresh=True)
+            assert not fresh["ok"] and fresh["code"] == "UNAVAILABLE"
+            leader.faults.apply_rule("heal")
+            for node in (lagging, other, "e1", leader.cfg.id):
+                fresh = await alice.read("QUERY", node=node, what="balance", user="alice",
+                                         fresh=True)
+                assert fresh["ok"] and fresh["data"]["balance"] == 7, (node, fresh)
+                assert fresh["data"]["fresh"] and fresh["data"]["read_index"] >= w["index"]
+            leader.faults.apply_rule("partition", [lagging, other, "e1"])   # cut the leader off
+            cut = await alice.read("QUERY", node=leader.cfg.id, what="balance", user="alice",
+                                   fresh=True)
+            assert not cut["ok"] and cut["code"] == "UNAVAILABLE"
+            leader.faults.apply_rule("heal")
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())

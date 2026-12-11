@@ -235,7 +235,7 @@ Required fields: `leader`.
 ```
 
 ### QUERY (added: V11)
-Read committed state from the node's local copy: `what` is auctions, auction or balance. From **user or dashboard** to **any node**.
+Read committed state from the node's local copy: `what` is auctions, auction or balance. Default: fast, from what the node has applied (`applied` says how far). With `fresh: true` the node first gets a read index confirmed by the leader and waits until it has applied that far (ReadIndex, D35). From **user or dashboard** to **any node**.
 Required fields: `what`.
 
 ```json
@@ -244,7 +244,19 @@ Required fields: `what`.
   "from": "alice",
   "req_id": "alice-4",
   "what": "auction",
-  "auction_id": "a1"
+  "auction_id": "a1",
+  "fresh": true
+}
+```
+
+### READ_INDEX (added: D35)
+Ask the leader for a read index: it notes its commit index, confirms with one heartbeat round that it is still the leader, and answers `RESULT` with `data.read_index` (D35). From **follower or edge node** to **leader**.
+
+```json
+{
+  "type": "READ_INDEX",
+  "from": "n2",
+  "req_id": "n2-ri-1"
 }
 ```
 

@@ -82,7 +82,7 @@ Size: S = up to a day, M = a few days, L = a week or more. "Rec." = recommended 
 | S20 | Request-id collision fix (ISSUE-427, red test first); client sessions; `UNKNOWN`; same-id resend | #10 | done |
 | S21 | Clock bound at elections and while leading | #7 | done |
 | S22 | Extension after a leaderless gap; checker invariant 7; deviation V14 | #8, #9 | done |
-| S23 | ReadIndex and follower reads | #11 | todo |
+| S23 | ReadIndex and follower reads | #11 | done |
 | S24 | Group commit; early reject | #12 | todo |
 | S25 | Zones; SRV priority and weight; client-side selection | #14, LB | todo |
 | S26 | Edges pull committed entries | #13 | todo |

@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--confirmed-file", type=Path,
                    help="append {req_id,index} of every confirmed write (input for the checker)")
     p.add_argument("--json", action="store_true", help="print raw JSON replies")
+    p.add_argument("--fresh", action="store_true",
+                   help="reads wait for a read index confirmed by the leader, so they include "
+                        "every write confirmed before (slower; default: the node's own copy)")
     p.add_argument("--req-id", help="resend a write with this request id (printed when an earlier "
                                     "write ended UNKNOWN); applied at most once")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -156,6 +159,7 @@ async def run(args: argparse.Namespace) -> int:
     cluster = load_cluster(args)
     entry = [args.entry] if args.entry else None
     client = UserClient(args.user, cluster, entry)
+    fresh: dict[str, Any] = {"fresh": True} if args.fresh else {}
     try:
         if args.cmd == "create":
             fields: dict[str, Any] = {"seller": args.seller or args.user, "item": args.item,
@@ -178,7 +182,9 @@ async def run(args: argparse.Namespace) -> int:
                 "PLACE_BID", req_id=args.req_id, auction_id=args.auction_id, user=args.user,
                 **bid))
         if args.cmd == "auctions":
-            reply = await client.read("QUERY", node=args.entry, what="auctions")
+            reply = await client.read("QUERY", node=args.entry, what="auctions", **fresh)
+            if not reply.get("ok"):
+                return show_result(args, reply)
             if args.json:
                 print(json.dumps(reply, indent=2))
             for a in reply.get("data", {}).get("auctions", []) if not args.json else []:
@@ -186,7 +192,9 @@ async def run(args: argparse.Namespace) -> int:
             return 0
         if args.cmd == "auction":
             reply = await client.read("QUERY", node=args.entry, what="auction",
-                                      auction_id=args.auction_id)
+                                      auction_id=args.auction_id, **fresh)
+            if not reply.get("ok"):
+                return show_result(args, reply)
             a = reply.get("data", {}).get("auction")
             if not a:
                 print(paint("no such auction", "red"))
@@ -199,7 +207,9 @@ async def run(args: argparse.Namespace) -> int:
             return 0
         if args.cmd == "balance":
             who = args.who or args.user
-            reply = await client.read("QUERY", node=args.entry, what="balance", user=who)
+            reply = await client.read("QUERY", node=args.entry, what="balance", user=who, **fresh)
+            if not reply.get("ok"):
+                return show_result(args, reply)
             print("%s: %s" % (who, reply.get("data", {}).get("balance")))
             return 0
         if args.cmd == "watch":
