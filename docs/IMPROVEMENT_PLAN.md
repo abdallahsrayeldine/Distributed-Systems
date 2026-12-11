@@ -88,7 +88,7 @@ Size: S = up to a day, M = a few days, L = a week or more. "Rec." = recommended 
 | S26 | Edges pull committed entries | #13 | done |
 | S27 | HMAC on node and control messages; admin redaction | #23, #5 | done |
 | S28 | Single-server membership change, after the start-of-term NOOP commits | #15 | done |
-| S28b | Dashboard Kill/Restart/Start defect (ISSUE, red test first) | Dash | todo |
+| S28b | Dashboard Kill/Restart/Start defect (ISSUE-432, red test first); quorum tile after a membership change (ISSUE-433) | Dash | done |
 | S29 | Re-measurement on svm (asking before each run), experiments E1-E5 | all | todo |
 | S30 | Report and slides: global design, multi-region, new numbers; DECISIONS for the global design in `docs/` | design rows | todo |
 

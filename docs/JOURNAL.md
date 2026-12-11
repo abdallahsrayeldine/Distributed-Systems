@@ -453,3 +453,13 @@ counts voters' ids as taken (unit tests, red first). Plain removal (3 -> 2 voter
 edge waiting for three voter records; the documented way to replace a voter (remove, then add)
 ends with three.
 
+## 2026-12-11: S28b dashboard process control and quorum tile
+The admin view's Kill, Restart and Start buttons were disabled on the deployed cluster since the
+demo video (ISSUE-432): `deploy.py` keyed the launchers by machine and gave nodes a `machine` field,
+while the dashboard looked only for a `launcher` field or a single launcher. `cluster_json` now
+writes `launcher` for every node and edge, and the dashboard falls back to `machine`, so an older
+generated file works too. The regression test builds the file with the real `DeployPlan`, which is
+what the earlier tests missed. Checking S28 against the dashboard found that the quorum tile used
+the longest voter list any node reported, stale after a removal (ISSUE-433); it now uses the
+leader's set, else the newest `config_index`. Role badges and the topology already came from each
+node's STATUS, so a promoted edge and a removed voter show correctly.

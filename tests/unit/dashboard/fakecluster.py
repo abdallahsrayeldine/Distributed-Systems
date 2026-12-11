@@ -35,13 +35,16 @@ class FakeState:
         self.faults: dict[str, Any] = {"drop_to": [], "drop_from": [], "partition": [],
                                        "delay_to": {}, "counters": {"dropped": 0, "delayed": 0}}
         self.write_reply: dict[str, Any] | None = None
+        self.voters: list[str] = ["n1", "n2", "n3"]
+        self.config_index = 0
 
     def status(self) -> dict[str, Any]:
         """STATUS data."""
         return {"node_id": self.node_id, "role": self.role, "term": self.term,
                 "leader": self.leader, "commit": self.applied, "applied": self.applied,
                 "last_index": self.applied, "load": 0.0, "ready": self.ready,
-                "voters": ["n1", "n2", "n3"], "learners": [], "peers": {},
+                "voters": list(self.voters), "config_index": self.config_index,
+                "learners": [], "peers": {},
                 "uptime_s": 12.5, "name_server": "ok", "faults": self.faults, "watchers": 0}
 
 

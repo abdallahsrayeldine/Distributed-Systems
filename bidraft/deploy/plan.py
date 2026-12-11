@@ -201,11 +201,15 @@ class DeployPlan:
                 out["local"] = "127.0.0.1:%d" % self.local_port(m, port)
             return out
 
-        nodes: dict[str, Any] = {mb.node_id: entry(mb.machine, mb.port, machine=mb.machine.alias)
+        # `launcher` names the launcher on the node's machine (the dashboard's Kill/Restart/Start
+        # need it, ISSUE-432); launchers are keyed by machine alias
+        nodes: dict[str, Any] = {mb.node_id: entry(mb.machine, mb.port, machine=mb.machine.alias,
+                                                   launcher=mb.machine.alias)
                                  for mb in self.members}
         for n in range(1, MAX_EDGES + 1):
             m = self.edge_machine(n)
-            nodes["e%d" % n] = entry(m, self.edge_port(n), edge=True, machine=m.alias)
+            nodes["e%d" % n] = entry(m, self.edge_port(n), edge=True, machine=m.alias,
+                                     launcher=m.alias)
         return {
             "nodes": nodes,
             "name_server": entry(self.ns_machine, NS_PORT),

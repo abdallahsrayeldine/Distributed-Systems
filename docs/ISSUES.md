@@ -496,3 +496,20 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Status: fixed
 - Lesson: a coroutine handed to a task is only safe once the task has started; cancellation before that needs explicit cleanup.
 
+## ISSUE-432: the dashboard's Kill, Restart and Start were disabled on the deployed cluster
+- Date found / by: 2026-12-06, while recording the demo video (logged 2026-12-11, slice S28b; the user chose to fix it)
+- Symptom: with the `cluster.json` that `tools/deploy.py` writes, the admin view greyed out Kill, Restart and Start for every node ("No launcher is configured for this node"); Isolate and Heal worked. DEMO_SCRIPT step 8 ("press Kill") did not work on svm.
+- Root cause: `DeployPlan.cluster_json` keys launchers by machine alias and gives each node a `machine` field but no `launcher` field; `Backend.launcher_for` accepted only a `launcher` field or a single launcher, so with three launchers every node got none. The dashboard tests used a hand-written file with one launcher, so they never saw the generated layout.
+- Fix (commit): `cluster_json` writes `launcher` (the machine alias) for every node and edge; `launcher_for` also falls back to the node's `machine`, so files generated before the fix work too.
+- Regression test: tests/regression/test_issue_432_dashboard_kill_disabled_with_the_deployed_cluster_json.py
+- Status: fixed
+- Lesson: test a consumer against the file the real producer writes, not only a hand-made one.
+
+## ISSUE-433: the dashboard's quorum tile used the longest voter list any node reported
+- Date found / by: 2026-12-11, checking S28 (membership change) against the dashboard
+- Symptom: after `REMOVE_VOTER` (3 -> 2 voters) a node that had not yet received the `CONFIG` entry still reported three voters, and the tile showed "needs 2 of 3" instead of "2 of 2".
+- Root cause: `Backend._summarise` took the longest `voters` list, which was right only while the voter set could not change.
+- Fix (commit): the voter set comes from the ready leader; without one, from the node with the highest `config_index` (STATUS, S28).
+- Regression test: tests/regression/test_issue_433_dashboard_quorum_used_the_longest_voter_list.py
+- Status: fixed
+- Lesson: when a value becomes changeable, revisit every place that guessed it from "the biggest one seen".
