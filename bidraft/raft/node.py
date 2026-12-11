@@ -311,13 +311,20 @@ class RaftNode:
         return [e.index for e in entries]
 
     # ------------------------------------------------------------------ ReadIndex (D35, S23)
-    def heartbeat_now(self, now_ms: int) -> None:
-        """Leader: send a heartbeat (or pending entries) to every peer at once (ReadIndex round)."""
+    def heartbeat_now(self, now_ms: int) -> int | None:
+        """Leader: send a heartbeat (or pending entries) to every peer at once (ReadIndex round)
+        and return the round's stamp, to pass to ``leadership_confirmed_since``; None if not
+        leader.
+
+        The stamp is strictly later than every message sent before, even within the same
+        millisecond, so only answers to this round (or later ones) confirm it (ISSUE-428)."""
         if self.role is not Role.LEADER:
-            return
+            return None
+        stamp = max(now_ms, max(self._last_sent.values(), default=now_ms - 1) + 1)
         self._now = now_ms
         for p in self._peers():
-            self._send_append(p, now_ms)
+            self._send_append(p, stamp)
+        return stamp
 
     def leadership_confirmed_since(self, since_ms: int) -> bool:
         """True if a majority of voters (us included) answered a message we sent at or after

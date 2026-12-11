@@ -326,3 +326,11 @@ laptop's SSH tunnels) is never replaced by a record. The CLI has `--zone`; the l
 place watchers by SRV (`watch --srv`) and reports where they went, so the effect can be measured.
 A test shows the spread: with weights 100 and 10 in the client's zone about 91% of watchers pick
 the idle node and none leave the zone.
+
+## 2026-12-11: ISSUE-428 ReadIndex and the millisecond
+Gating S25, the S23 fresh-read scenario failed once in four runs: a leader cut off from everyone
+still confirmed a fresh read. Not S25's doing: a heartbeat sent and answered in the same
+millisecond, just before the read began, counted as an answer to the read's round, because rounds
+were told apart by the millisecond clock. `heartbeat_now` now stamps its round strictly after every
+earlier message and returns the stamp the read waits for. A unit-level regression test reproduces
+the tie deterministically (red before the fix); the scenario then passed 15 runs in a row.

@@ -459,3 +459,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_427_request_ids_collide_for_one_user.py
 - Status: fixed
 - Lesson: an id that must be unique across processes needs a random part; time modulo a constant is not unique.
+
+## ISSUE-428: ReadIndex counted an answer to a heartbeat sent before the read began
+- Date found / by: 2026-12-11, the S23 scenario `test_fresh_reads_never_return_stale_data` (failed about one run in four while S25 was being gated)
+- Symptom: a leader cut off from every peer sometimes still answered a fresh read instead of `UNAVAILABLE`.
+- Root cause: log time has millisecond resolution. `read_index` used its start time as `since` and `leadership_confirmed_since` accepted answers to messages sent at or after it, so a regular heartbeat sent and answered in the same millisecond, just before the read began, confirmed the read. Linearizability needs the confirming round to start after the read index is noted.
+- Fix (commit): `heartbeat_now` stamps its round strictly after every message sent before (`max(now, last sent + 1)`) and returns the stamp; `read_index` waits for answers to that stamp.
+- Regression test: tests/regression/test_issue_428_read_index_counted_an_answer_sent_before_the_read.py
+- Status: fixed
+- Lesson: "after" in milliseconds is not "after"; order events with a value that is strictly increasing, not with a coarse clock.
