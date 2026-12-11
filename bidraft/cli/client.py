@@ -130,6 +130,34 @@ class UserClient:
                 last = exc
         raise ConnectionError("no node answered %s: %r" % (type_, last))
 
+    async def membership(self, type_: str, node_id: str,
+                         timeout_s: float = 10.0) -> dict[str, Any]:
+        """Send ADD_VOTER or REMOVE_VOTER (D35, S28): try the entry nodes and follow the
+        `leader` named in a NOT_LEADER answer. Returns the leader's answer."""
+        queue, seen = list(self.entry_nodes), set()
+        last: dict[str, Any] | Exception | None = None
+        while queue:
+            target = queue.pop(0)
+            if target in seen:
+                continue
+            seen.add(target)
+            msg = {"type": type_, "from": self.user_id, "node_id": node_id,
+                   "req_id": "%s-m%d" % (self.session, next(self._read_ids))}
+            try:
+                reply = await self._client.request(target, msg, timeout_s)
+            except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:
+                last = exc
+                continue
+            if reply.get("code") != "NOT_LEADER":
+                return reply
+            last = reply
+            leader = (reply.get("data") or {}).get("leader")
+            if isinstance(leader, str) and leader not in seen:
+                queue.insert(0, leader)
+        if isinstance(last, dict):
+            return last
+        raise ConnectionError("no node answered %s: %r" % (type_, last))
+
     async def watch(self, auction_id: str, node: str,
                     since: int = 0) -> AsyncIterator[dict[str, Any]]:
         """Yield EVENT messages for an auction (or `*`) from one node, ordered, no duplicates.

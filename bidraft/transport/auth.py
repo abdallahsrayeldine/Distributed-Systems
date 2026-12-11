@@ -36,7 +36,7 @@ KEY_BYTES = 32
 AUTH_TYPES = frozenset({
     "REQUEST_VOTE", "VOTE", "APPEND_ENTRIES", "APPEND_REPLY",      # Raft
     "FETCH", "READ_INDEX",                                          # node to node (D35)
-    "FAULT",                                                        # fault injection
+    "FAULT", "ADD_VOTER", "REMOVE_VOTER",                           # operator control
     "REGISTER", "HEARTBEAT",                                        # name server
     "SPAWN", "KILL", "RESTART", "START_EDGE", "STOP_EDGE", "LIST",  # launcher
 })

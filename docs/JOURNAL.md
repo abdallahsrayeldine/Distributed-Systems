@@ -399,3 +399,57 @@ request asks. A node with another key never commits anything and never disturbs 
 
 The first CI run failed on 3.10 only (ISSUE-430): three new tests caught the builtin `TimeoutError`,
 which on 3.10 is not `asyncio.TimeoutError`. A hygiene test now rejects that pattern everywhere.
+
+## 2026-12-11: S28 single-server membership change
+Problem #15: a voter on a failed machine could not be replaced without stopping the cluster. Now a
+`CONFIG` entry carries the whole voter set (Raft thesis 4.1). It takes effect when it is appended,
+committed or not, and a truncated one falls back to the previous set. As the user asked ("add/remove
+voters in beginning of new term like regular raft"), a leader accepts a change only after the NOOP
+of its term is committed, and never while an earlier change is uncommitted. That is the published
+fix (Ongaro, raft-dev, 2015) to single-server changes. A simulator scenario rebuilds the published
+counterexample: S1 adds S5, which only S5 stores; S2 removes S1 with a majority of the new set; S1
+returns and wins with S4 and S5. With the guard switched off by a test-only flag, the checker
+reports a lost committed entry on every seed tried. With the guard on, S2's change is refused
+until its NOOP is committed on the old majority, and nothing is lost. The leader never removes
+itself (a simplification).
+
+The review before coding found the cases that decide correctness:
+- Learners must answer vote requests. A just-added voter that has not stored its `CONFIG` yet may
+  be needed for a majority; only a candidate that counts it as a voter asks.
+- The node layer must never treat a voter as an edge. `_sync_learners` called `add_learner` for
+  every name-server edge, which raises for a voter, and the autoscaler could have stopped one.
+- A removed voter stays a learner on every node. The leader keeps sending it entries until its
+  removal commits, even when learners pull, and after a restart a node rebuilds this list from the
+  `CONFIG` entries in its log.
+
+The fuzz with random changes found the last point: a removed voter that nobody replicated to stayed
+behind for ever. It also showed that the simulator's "stored on a majority" sweep must count with
+the committed voter set in force at an index, or a later `CONFIG` in a log that holds the entry. An
+uncommitted, later-truncated `CONFIG` once made it report a false loss.
+
+The node layer only promotes a running learner (an edge) whose commit index is within 50 entries
+of the leader's, asked with a signed STATUS. It does not push to the edge while it also pulls,
+because two writers into one log could fight. Every node runs the fetch loop, which idles while the
+node is a voter or was pushed to recently. The gateway always has the forward function. A node
+whose membership changed registers again under its new role.
+
+`ADD_VOTER` and `REMOVE_VOTER` are operator messages in `AUTH_TYPES`; the CLI has `add-voter` and
+`remove-voter`. A real-cluster scenario removes a follower, promotes the edge, kills the old leader
+and keeps writing; the checker passes over the data directories. Replacing a dead voter is
+documented as remove first, then add, so there is never a window with four voters and one of them
+down. A full test run also exposed a shutdown race in the transport (ISSUE-431).
+
+A second review, before pushing, found two gaps the static-peer scenarios could not show. With a
+name server, the voters are "the first `expected_voters` voter records", and those records follow
+membership. A restarted removed voter registered as a voter again and, once a promoted `e1` sorted
+first, found itself outside the first three and refused to start; a restarted promoted edge
+registered as an edge for a moment. A node now reads the newest `CONFIG` in its own log before it
+registers, takes its role from it and starts from its saved start-up set without waiting for the
+voter count; `bootstrap.json` keeps the set the cluster began with. A name-server scenario removes
+n3, promotes e1, restarts both and starts a fresh edge (red before the fix with the exact error).
+The autoscaler took every learner for an edge, so it could have stopped the removed voter n3, and
+it could have given a new edge the id of the promoted e1; it now manages only `eN` learners and
+counts voters' ids as taken (unit tests, red first). Plain removal (3 -> 2 voters) leaves a fresh
+edge waiting for three voter records; the documented way to replace a voter (remove, then add)
+ends with three.
+

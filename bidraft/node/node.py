@@ -32,13 +32,13 @@ from bidraft.faults import FaultLayer
 from bidraft.messages import validate
 from bidraft.metrics.recorders import FailoverWatch, LatencyRecorder, RateCounter
 from bidraft.naming.client import NameClient
-from bidraft.node.autoscaler import AutoscaleConfig, Autoscaler, edge_number
+from bidraft.node.autoscaler import AutoscaleConfig, Autoscaler, edge_number, is_edge_id
 from bidraft.node.config import EDGE, VOTER, NodeConfig
 from bidraft.node.duties import LeaderDuties
 from bidraft.node.feed import Feed
 from bidraft.node.gateway import WRITE_TYPES, Gateway
 from bidraft.obs import NodeLog
-from bidraft.raft import FileStorage, RaftConfig, RaftNode, Role
+from bidraft.raft import CONFIG, FileStorage, RaftConfig, RaftNode, Role
 from bidraft.raft.rpc import RAFT_TYPES
 from bidraft.state_machine import AuctionState, Result
 from bidraft.transport.auth import Authenticator
@@ -52,6 +52,9 @@ FETCH_WAIT_MS = 500            # edges pull (D35, S26): how long a voter holds a
 MAX_FETCH_WAIT_MS = 2000
 EDGE_LOAD_MAX_AGE_S = 10.0     # a load an edge sent with FETCH counts for this long
 MAX_LOG_TAIL = 500
+#: ADD_VOTER (D35, S28): the candidate's commit index may trail the leader's by at most this
+#: many entries; the rest arrives with the first APPEND_ENTRIES after the change.
+CATCH_UP_SLACK = 50
 
 
 class Node:
@@ -97,6 +100,7 @@ class Node:
         self.autoscaler = Autoscaler(self.autoscale_cfg)
         self.launcher_client: PeerClient | None = None
         self.auth: Authenticator | None = None   # cluster key (D35, S27), set in start()
+        self.ns_role = cfg.role   # role registered with the name server; follows membership (S28)
         self.scale_log: list[dict[str, Any]] = []   # recent autoscaler actions (STATUS)
         self._edge_launcher: dict[str, int] = {}
         self._starting: set[str] = set()
@@ -179,8 +183,15 @@ class Node:
         self.addrs[cfg.id] = (cfg.host, self.port)
         self.roles[cfg.id] = cfg.role
         self._emit("node_start", port=self.port, node_role=cfg.role, data_dir=str(data))
-        voters = await self._bootstrap()
-        self._start_raft(voters, FileStorage(data))
+        storage = FileStorage(data)
+        logged = self._logged_voters(storage)
+        if logged is not None:
+            # our log already holds a membership change (S28): register with the role it gives
+            # us, not the one in the config file (a removed voter, a promoted edge)
+            self.ns_role = VOTER if cfg.id in logged else EDGE
+            self.roles[cfg.id] = self.ns_role
+        voters = await self._bootstrap(logged)
+        self._start_raft(voters, storage)
         if self.autoscale_cfg.enabled and not cfg.is_edge:
             launchers = self.autoscale_cfg.launchers
             def launcher_addr(dst: str) -> tuple[str, int]:
@@ -191,7 +202,9 @@ class Node:
                                               auth=self.auth)
         self._tasks.append(asyncio.ensure_future(self._tick_loop()))
         assert self.raft is not None
-        if cfg.is_edge and not self.raft.config.push_to_learners:
+        if not self.raft.config.push_to_learners:
+            # every node: it idles while the node is a voter, so a voter removed by a membership
+            # change (S28) keeps up as a learner, and a promoted edge stops pulling
             self._tasks.append(asyncio.ensure_future(self._fetch_loop()))
         if cfg.name_server is not None:
             self._tasks.append(asyncio.ensure_future(self._refresh_loop()))
@@ -237,16 +250,27 @@ class Node:
 
     # ------------------------------------------------------------------ bootstrap
 
-    async def _bootstrap(self) -> list[str]:
-        """Find the voter set: from the name server (plan Section 4) or the static peer list.
+    @staticmethod
+    def _logged_voters(storage: FileStorage) -> list[str] | None:
+        """The voter set of the latest CONFIG entry in our log, or None if there is none."""
+        _, _, entries = storage.load()
+        for e in reversed(entries):
+            if e.type == CONFIG:
+                return sorted(str(v) for v in e.data["voters"])
+        return None
+
+    async def _bootstrap(self, logged: list[str] | None = None) -> list[str]:
+        """Find the start-up voter set: from the name server (plan Section 4) or the static list.
 
         A node that has joined before keeps the voter set in `bootstrap.json`; if the name server
         does not answer within `bootstrap_wait_s` it starts from that (ISSUE-401). A node that has
-        never joined cannot know its peers and waits for the name server.
+        never joined cannot know its peers and waits for the name server. ``logged`` is the voter
+        set of the latest CONFIG in our log (S28): Raft takes the voters from the log then, so the
+        start-up set only has to be the one the cluster began with.
         """
         cfg = self.cfg
         if cfg.name_server is not None:
-            voters = await self._bootstrap_from_name_server()
+            voters = await self._bootstrap_from_name_server(logged)
         else:
             for pid, p in cfg.peers.items():
                 if pid != cfg.id:
@@ -254,13 +278,18 @@ class Node:
                     self.zones[pid] = str(p.get("zone") or "")
                 self.roles[pid] = str(p.get("role", VOTER))
             voters = sorted(pid for pid, role in self.roles.items() if role == VOTER)
-        if cfg.role == VOTER and cfg.id not in voters:
+        if logged is None and cfg.role == VOTER and cfg.id not in voters:
             raise RuntimeError("%s is not among the first %d voters %s" % (
                 cfg.id, cfg.expected_voters, voters))
         return voters
 
-    async def _bootstrap_from_name_server(self) -> list[str]:
-        """Register, wait for the voters, remember them; fall back to the saved set if known."""
+    async def _bootstrap_from_name_server(self, logged: list[str] | None = None) -> list[str]:
+        """Register, wait for the voters, remember them; fall back to the saved set if known.
+
+        With a CONFIG in our log (``logged``) the name server's voter records no longer give the
+        start-up set (they follow membership changes), so the node starts from the saved set (or
+        the logged one) without waiting for ``expected_voters`` voters.
+        """
         cfg = self.cfg
         assert cfg.name_server is not None
         ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
@@ -275,8 +304,11 @@ class Node:
         # Heartbeats run for the whole life of the node: they also register us later if the name
         # server was down at start-up.
         self._tasks.append(asyncio.ensure_future(ns.keep_alive(
-            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event,
+            cfg.id, lambda: self.ns_role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event,
             zone=cfg.zone, load=self.load)))
+
+        if logged is not None:
+            return await self._rejoin_after_change(ns, saved, logged)
 
         async def join() -> list[dict[str, Any]]:
             while not await self._try_register(ns):
@@ -303,13 +335,41 @@ class Node:
         self._save_bootstrap(voters)
         return voters
 
+    async def _rejoin_after_change(self, ns: NameClient, saved: dict[str, Any] | None,
+                                   logged: list[str]) -> list[str]:
+        """Restart of a node whose log holds a membership change (S28).
+
+        Addresses come from the saved file and, if the name server answers within
+        `bootstrap_wait_s`, from a lookup; the heartbeats register us later otherwise. The
+        start-up set is the saved one (identical on every node that joined with it), else the
+        logged set; nothing is saved, so `bootstrap.json` keeps the set the cluster began with.
+        """
+        if saved is not None:
+            for pid, addr in saved["addrs"].items():
+                self.addrs.setdefault(pid, (str(addr[0]), int(addr[1])))
+            self.roles.update(saved["roles"])
+            self.roles[self.cfg.id] = self.ns_role
+        with contextlib.suppress(asyncio.TimeoutError, ConnectionError):
+            if await asyncio.wait_for(self._try_register(ns), self.cfg.bootstrap_wait_s):
+                self.learn_lookup(await asyncio.wait_for(ns.lookup(), self.cfg.bootstrap_wait_s))
+                self.ns_state = "ok"
+        self.roles[self.cfg.id] = self.ns_role
+        self.registered = True
+        base = list(saved["voters"]) if saved is not None else list(logged)
+        self._emit("bootstrap_after_change", voters=base, logged=logged, node_role=self.ns_role)
+        return base
+
     async def _try_register(self, ns: NameClient) -> bool:
         """One registration attempt; False when the name server cannot be reached."""
         try:
-            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port,
+            return await ns.register(self.cfg.id, self.ns_role, self.cfg.host, self.port,
                                      zone=self.cfg.zone)
         except (asyncio.TimeoutError, ConnectionError):
             return False
+
+    async def _reregister(self, ns: NameClient) -> None:
+        """Register again with the current role (after a membership change, S28)."""
+        await self._try_register(ns)
 
     def _bootstrap_path(self) -> Path:
         """Where the voter set is remembered."""
@@ -345,11 +405,11 @@ class Node:
         raft_cfg = RaftConfig(**tunables)
         raft = RaftNode(
             cfg.id, voters, storage, lambda dst, msg: client.send(dst, msg), self._apply,
-            random.Random(cfg.seed), raft_cfg, learner=cfg.is_edge,
+            random.Random(cfg.seed), raft_cfg, learner=cfg.id not in voters,
             learners=self._edge_ids())
         self.raft = raft
         self.gateway = Gateway(cfg.id, raft, self.state, self.now, self.address_of,
-                               self._forward if cfg.is_edge else None, increment=cfg.increment,
+                               self._forward, increment=cfg.increment,
                                timeout_s=cfg.commit_timeout_s)
         self.duties = LeaderDuties(raft, self.state, self.now, self.gateway.ready)
         raft.on_role_change = self._on_role_change
@@ -367,7 +427,7 @@ class Node:
         raft = self.raft
         if raft is None or raft.is_learner:
             return
-        edges = set(self._edge_ids())
+        edges = set(self._edge_ids()) - set(raft.voters)   # a promoted edge is a voter (S28)
         for e in edges - set(raft.learners):
             raft.add_learner(e)
         if self.cfg.name_server is not None:
@@ -408,6 +468,13 @@ class Node:
         self._emit("role_change", new_role=role.value, new_term=term)
         if self.gateway is not None:
             self.gateway.on_role_change(role, term)
+        want = EDGE if role is Role.LEARNER else VOTER
+        if want != self.ns_role:
+            # a membership change made us a voter or a learner (D35, S28): tell the name server
+            self.ns_role = want
+            self.roles[self.cfg.id] = want
+            if self.ns is not None:
+                self._tasks.append(asyncio.ensure_future(self._reregister(self.ns)))
 
     # ------------------------------------------------------------------ loops
 
@@ -445,7 +512,8 @@ class Node:
         voter_loads = {self.cfg.id: self.load()}
         voter_loads.update({p: raft.peer_load.get(p, 0.0) for p in raft.voters
                             if p != self.cfg.id})
-        edge_loads = {e: self._edge_load(e) for e in raft.learners}
+        # only `eN` learners: a voter removed by a membership change is a learner too (S28)
+        edge_loads = {e: self._edge_load(e) for e in raft.learners if is_edge_id(e)}
         action = self.autoscaler.decide(voter_loads, edge_loads, now)
         if action is not None:
             self._tasks.append(asyncio.ensure_future(self._scale(action[0], action[1])))
@@ -470,7 +538,9 @@ class Node:
         launchers = self.autoscale_cfg.launchers
         try:
             if kind == "start":
-                existing = list(self.raft.learners) + sorted(self._starting)
+                # a promoted edge is a voter now (S28): its id stays taken
+                existing = sorted(set(self.raft.learners) | set(self.raft.voters)
+                                  | self._starting)
                 edge_id = self.autoscaler.next_edge_id(existing)
                 idx = (edge_number(edge_id) - 1) % len(launchers)   # eN lives on machine N-1
                 self._edge_launcher[edge_id] = idx
@@ -580,8 +650,68 @@ class Node:
                                                                 self._may_show_secrets(msg))))
         elif kind == "METRICS":
             await reply(self._result(True, "OK", self.metrics()))
+        elif kind in ("ADD_VOTER", "REMOVE_VOTER"):
+            await reply(await self._membership(kind, msg.get("node_id")))
         else:
             await reply(self._result(False, "UNSUPPORTED", {"type": kind}))
+
+    # ------------------------------------------------------------------ membership (D35, S28)
+    async def _membership(self, kind: str, target: Any) -> dict[str, Any]:
+        """Leader: add or remove one voter (Raft thesis 4.1, one change at a time).
+
+        ADD_VOTER promotes a running learner (an edge) that has caught up: its commit index
+        (asked with STATUS) is within `CATCH_UP_SLACK` of ours. REMOVE_VOTER makes a voter a
+        learner. The answer waits until the CONFIG entry is committed. Error codes: see
+        `RaftNode.propose_config`, plus NOT_LEADER, UNKNOWN_NODE, NOT_CAUGHT_UP,
+        ALREADY_VOTER, NOT_A_VOTER and TIMEOUT."""
+        raft, gateway = self.raft, self.gateway
+        assert raft is not None and gateway is not None
+        if not isinstance(target, str) or not target:
+            return self._result(False, "INVALID", {"error": "node_id must be a non-empty string"})
+        if raft.role is not Role.LEADER or not gateway.ready():
+            return self._result(False, "NOT_LEADER", {"leader": raft.leader_id})
+        voters = list(raft.voters)
+        if kind == "ADD_VOTER":
+            if target in voters:
+                return self._result(False, "ALREADY_VOTER", {"voters": voters})
+            if target not in self.addrs:
+                return self._result(False, "UNKNOWN_NODE", {"node_id": target})
+            behind = await self._behind(target)
+            if behind is None or behind > CATCH_UP_SLACK:
+                return self._result(False, "NOT_CAUGHT_UP",
+                                    {"node_id": target, "behind": behind,
+                                     "slack": CATCH_UP_SLACK})
+            new = voters + [target]
+        else:
+            if target not in voters:
+                return self._result(False, "NOT_A_VOTER", {"voters": voters})
+            new = [v for v in voters if v != target]
+        code, index = raft.propose_config(new, self.now())
+        self._emit("membership_change", change=kind, node=target, code=code, index=index)
+        if index is None:
+            return self._result(False, code, {"voters": voters})
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + self.cfg.commit_timeout_s
+        term = raft.term
+        while raft.commit_index < index:
+            if raft.role is not Role.LEADER or raft.term != term or loop.time() > give_up:
+                return self._result(False, "TIMEOUT", {"index": index})
+            await asyncio.sleep(0.01)
+        return self._result(True, "OK", {"index": index, "voters": list(raft.voters)})
+
+    async def _behind(self, node: str) -> int | None:
+        """How many entries `node`'s commit index trails ours (None if it does not answer)."""
+        raft, client = self.raft, self.client
+        assert raft is not None and client is not None
+        self._fetch_seq += 1
+        msg = {"type": "STATUS", "from": self.cfg.id,
+               "req_id": "%s-cu-%d" % (self.cfg.id, self._fetch_seq)}
+        try:
+            reply = await client.request(node, msg, 2.0)
+            commit = int((reply.get("data") or {})["commit"])
+        except (asyncio.TimeoutError, ConnectionError, ValueError, KeyError, TypeError):
+            return None
+        return max(0, raft.commit_index - commit)
 
     # ------------------------------------------------------------------ edges pull (D35, S26)
     async def _serve_fetch(self, msg: dict[str, Any]) -> dict[str, Any]:
@@ -640,6 +770,9 @@ class Node:
         assert raft is not None and client is not None
         turn = empty = 0
         while not self.stop_event.is_set():
+            if not raft.is_learner or raft.pushed_recently(self.now()):
+                await asyncio.sleep(0.2)      # a voter, or a leader is sending us entries (S28)
+                continue
             sources = self._fetch_sources()
             if not sources:
                 await asyncio.sleep(0.2)
@@ -772,7 +905,7 @@ class Node:
         leading = raft.role is Role.LEADER
         ready = self.registered and (self.gateway.ready() if leading else caught_up)
         return {
-            "node_id": self.cfg.id, "node_role": self.cfg.role, "role": s["role"],
+            "node_id": self.cfg.id, "node_role": self.ns_role, "role": s["role"],
             "term": s["term"], "leader": s["leader"], "commit": s["commit"],
             "applied": s["applied"], "last_index": s["last_index"], "load": self.load(),
             "ready": ready, "voters": s["voters"], "learners": s["learners"],

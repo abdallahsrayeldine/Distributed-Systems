@@ -168,7 +168,7 @@ class SimCluster:
         node = RaftNode(
             nid, self.voter_ids, sn.storage, send=send, apply=apply,
             rng=rng, config=sn.config, learner=sn.learner,
-            learners=self.learner_ids if not sn.learner else (),
+            learners=self.learner_ids,   # minus itself and voters (a promoted one, S28)
         )
         node.on_role_change = role_changed
         sn.node = node
@@ -394,8 +394,9 @@ class SimCluster:
         return [nid for nid in self.voter_ids + self.learner_ids if self.nodes[nid].alive]
 
     def leaders(self) -> list[str]:
-        """Ids of all running nodes currently in the LEADER role (stale ones included)."""
-        return [nid for nid in self.voter_ids
+        """Ids of all running nodes currently in the LEADER role (stale ones included; a learner
+        promoted by a membership change can lead, S28)."""
+        return [nid for nid in self.voter_ids + self.learner_ids
                 if (n := self.nodes[nid].node) is not None and n.role is Role.LEADER]
 
     def leader(self) -> str | None:
@@ -445,6 +446,16 @@ class SimCluster:
         """Propose through the current leader; returns the log index, or None if no leader."""
         lead = self.leader()
         return None if lead is None else self.propose(lead, type, data, req_id)
+
+    def propose_config(self, voters: list[str]) -> tuple[str, int | None]:
+        """Membership change through the current leader (D35, S28)."""
+        lead = self.leader()
+        if lead is None:
+            return "NOT_LEADER", None
+        sn = self.nodes[lead]
+        out = self.node(lead).propose_config(voters, self.now + sn.clock_offset)
+        self._observe(lead)
+        return out
 
     def committed_index(self) -> int:
         """Highest index committed by any node so far."""

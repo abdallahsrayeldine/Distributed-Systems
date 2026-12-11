@@ -29,7 +29,7 @@ from bidraft.raft import RaftNode, Role
 from bidraft.state_machine import AuctionState, Result
 
 WRITE_TYPES = ("CREATE_AUCTION", "DEPOSIT", "PLACE_BID")
-RESERVED_PREFIXES = ("close:", "settle:")   # request ids only the leader may use
+RESERVED_PREFIXES = ("close:", "settle:", "config:")   # request ids only the leader may use
 
 Forward = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 

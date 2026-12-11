@@ -53,6 +53,12 @@ def edge_number(node_id: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def is_edge_id(node_id: str) -> bool:
+    """True for an edge id `eN`: the only nodes the autoscaler starts or stops. A voter removed
+    by a membership change (S28) is a learner too, but never an autoscaled edge."""
+    return re.fullmatch(r"e\d+", node_id) is not None
+
+
 class Autoscaler:
     """Decides when to add or remove an edge node."""
 
@@ -98,8 +104,8 @@ class Autoscaler:
         return action
 
     def next_edge_id(self, existing: list[str]) -> str:
-        """The lowest unused `eN` id."""
-        used = {edge_number(e) for e in existing}
+        """The lowest unused `eN` id (`existing` may hold any ids; only `eN` ones count)."""
+        used = {edge_number(e) for e in existing if is_edge_id(e)}
         n = 1
         while n in used:
             n += 1

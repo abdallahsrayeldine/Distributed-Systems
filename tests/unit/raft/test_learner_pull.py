@@ -92,5 +92,7 @@ def test_a_conflicting_last_entry_is_dropped_one_at_a_time():
 
 
 def test_only_learners_install():
-    with pytest.raises(RuntimeError):
-        Rig().node.install_committed([], 0, 1, None, 0)
+    """A voter ignores installs (a FETCH answer can arrive just after a promotion, S28)."""
+    rig = Rig()
+    assert rig.node.install_committed([entry(1, 1)], 1, 1, None, 0) == 0
+    assert rig.node.last_index == 0

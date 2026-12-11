@@ -21,8 +21,16 @@ Consensus Algorithm"):
 * commit only of current-term entries by counting replicas (5.4.2), with a NOOP appended on
   election so older entries become committed quickly;
 * a monotone ``ts`` on every entry (D25);
-* **learners**: non-voting edge nodes that only receive APPEND_ENTRIES; they never vote, never
-  campaign and never count towards a quorum.
+* **learners**: non-voting edge nodes that only receive APPEND_ENTRIES; they never campaign and
+  never count towards a quorum;
+* **single-server membership change** (D35, S28; thesis 4.1): a ``CONFIG`` entry holds the whole
+  voter set and takes effect when it is appended, committed or not; the voter set is the latest
+  ``CONFIG`` in the log (else the start-up set) and falls back when such an entry is truncated. A
+  leader accepts one change at a time, only after the NOOP of its term is committed (the published
+  fix to single-server changes, Ongaro 2015), never while an earlier change is uncommitted, and
+  never one that removes itself. A node outside the voter set behaves as a learner; a learner
+  still answers vote requests, so a just-added voter that has not yet stored its ``CONFIG`` can
+  help elect a leader (RPCs are handled without consulting one's own configuration).
 
 Persistence rule (Figure 2): term, vote and log are written to ``Storage`` *before* the message
 that depends on them is sent.
@@ -40,7 +48,12 @@ from bidraft.raft import rpc
 from bidraft.raft.log import RaftLog
 from bidraft.raft.storage import Storage
 
-__all__ = ["RaftConfig", "RaftNode", "Role", "Storage"]
+__all__ = ["CONFIG", "RaftConfig", "RaftNode", "Role", "Storage"]
+
+#: Entry type of a membership change (D35, S28): ``data = {"voters": [sorted ids]}``.
+CONFIG = "CONFIG"
+#: Answers of ``propose_config``.
+CONFIG_OK = "OK"
 
 
 class Role(str, Enum):
@@ -77,7 +90,7 @@ _STAT_KEYS = (
     "group_commits",
     "appends_sent", "appends_received",
     "appends_rejected", "entries_appended", "entries_truncated", "entries_applied",
-    "commit_advances", "entries_installed",
+    "commit_advances", "entries_installed", "config_changes",
 )
 
 
@@ -112,6 +125,12 @@ class RaftNode:
             raise ValueError("a voter must be in the voter set")
         self.node_id = node_id
         self.voters: list[str] = list(voters)
+        self._base_voters: list[str] = list(voters)  # start-up set, before any CONFIG entry
+        self._config_index = 0                       # index of the CONFIG in force (0: start-up)
+        self._leaving: set[str] = set()   # leader: removed voters still sent the change entry
+        #: Test switch only: False drops the "NOOP of this term committed" guard so the
+        #: published counterexample can be reproduced. Never set it in production.
+        self.require_term_commit_for_config = True
         self.is_learner = learner
         self._learners: set[str] = set(learners) - {node_id}
         self._storage = storage
@@ -208,7 +227,7 @@ class RaftNode:
             "leader": self.leader_id, "commit": self.commit_index, "applied": self.last_applied,
             "last_index": self.last_index, "last_term": self.last_term,
             "voted_for": self.voted_for, "voters": list(self.voters),
-            "learners": self.learners,
+            "learners": self.learners, "config_index": self._config_index,
             "match_index": {p: v["match_index"] for p, v in peers.items()},
             "last_heard_ms": {p: v["last_heard_ms"] for p, v in peers.items()},
             "peers": peers, "stats": dict(self.stats),
@@ -231,6 +250,8 @@ class RaftNode:
         self._log = RaftLog(entries)
         self._now = now_ms
         self._started = True
+        self._load_config(self.last_index)
+        self._learners |= self._former_voters()
         self.role = Role.LEARNER if self.is_learner else Role.FOLLOWER
         self.leader_id = None
         self._reset_election_timer(now_ms)
@@ -309,6 +330,7 @@ class RaftNode:
         self.stats["proposals"] += len(entries)
         self.stats["entries_appended"] += len(entries)
         self.stats["group_commits"] += 1
+        self._config_from(entries, now_ms)
         self._advance_commit(now_ms)  # single-voter cluster commits immediately
         for p in self._push_peers():
             self._send_append(p, now_ms)
@@ -364,7 +386,7 @@ class RaftNode:
         index starts at 0). ``term``/``leader`` are the voter's view, used to forward writes.
         Returns the number of new entries."""
         if not self.is_learner:
-            raise RuntimeError("install_committed is for learners")
+            return 0   # e.g. a FETCH answer that arrives just after we became a voter (S28)
         self._now = now_ms
         if term > self.term:
             self._become_follower(term, now_ms)
@@ -379,6 +401,7 @@ class RaftNode:
             for e in new:
                 self._log.append(e)
             self.stats["entries_installed"] += len(new)
+            self._config_from(new, now_ms)
         target = min(commit, self.last_index)
         if target > self.commit_index:
             self.commit_index = target
@@ -394,9 +417,110 @@ class RaftNode:
         nothing it could drop."""
         if not self.is_learner or self.last_index <= self.commit_index:
             return False
-        self._storage.truncate_from(self.last_index)
-        self.stats["entries_truncated"] += self._log.truncate_from(self.last_index)
+        dropped = self.last_index
+        self._storage.truncate_from(dropped)
+        self.stats["entries_truncated"] += self._log.truncate_from(dropped)
+        self._after_truncate(dropped, self._now)
         return True
+
+    def pushed_recently(self, now_ms: int) -> bool:
+        """True if a leader sent us APPEND_ENTRIES within the minimum election timeout (an edge
+        being promoted then stops pulling, so only one source writes its log; S28)."""
+        last = self._last_leader_contact
+        return last is not None and now_ms - last < self.config.election_timeout_min_ms
+
+    # ------------------------------------------------------------------ membership (D35, S28)
+    def propose_config(self, voters: Sequence[str], now_ms: int) -> tuple[str, int | None]:
+        """Leader: append a ``CONFIG`` entry with the new voter set. Returns ``("OK", index)`` or
+        an error code and None: ``NOT_LEADER``; ``TERM_NOT_READY`` (the NOOP of this term is not
+        committed yet: changes start "at the beginning of a new term", Ongaro 2015);
+        ``CHANGE_IN_PROGRESS`` (an earlier change is not committed); ``INVALID`` (not exactly one
+        voter added or removed); ``CANNOT_REMOVE_LEADER`` (simplification: the leader is never
+        removed; remove another node, or stop this one so another leader is elected first)."""
+        if self.role is not Role.LEADER or not self._started:
+            return "NOT_LEADER", None
+        noop_committed = self._log.term_at(self.commit_index) == self.term
+        if self.require_term_commit_for_config and not noop_committed:
+            return "TERM_NOT_READY", None
+        if self._config_index > self.commit_index:
+            return "CHANGE_IN_PROGRESS", None
+        new, old = set(voters), set(self.voters)
+        if not new or len(new ^ old) != 1 or not all(isinstance(v, str) and v for v in new):
+            return "INVALID", None
+        if self.node_id not in new:
+            return "CANNOT_REMOVE_LEADER", None
+        req_id = f"config:{self.term}:{self.last_index + 1}"
+        indexes = self.propose_many([(CONFIG, {"voters": sorted(new)}, req_id)], now_ms)
+        assert indexes is not None
+        return CONFIG_OK, indexes[0]
+
+    def _load_config(self, upto: int) -> None:
+        """Set the voter set from the latest CONFIG entry at or below ``upto`` (start-up set if
+        there is none). Used at start and after truncation."""
+        for i in range(upto, 0, -1):
+            e = self._log.entry(i)
+            if e is not None and e.type == CONFIG:
+                self._set_voters(list(e.data["voters"]), i)
+                return
+        self._set_voters(list(self._base_voters), 0)
+
+    def _former_voters(self) -> set[str]:
+        """Nodes that were voters in the start-up set or an earlier CONFIG of our log but are
+        not now: removed voters stay learners (S28), also after a restart."""
+        ever = set(self._base_voters)
+        for i in range(1, self._config_index):
+            e = self._log.entry(i)
+            if e is not None and e.type == CONFIG:
+                ever |= set(e.data["voters"])
+        return ever - set(self.voters) - {self.node_id}
+
+    def _set_voters(self, voters: list[str], index: int) -> None:
+        """Adopt a voter set (no role change: callers handle that)."""
+        self.voters = voters
+        self._config_index = index
+        self.is_learner = self.node_id not in voters
+        self._learners -= set(voters)
+
+    def _config_from(self, new: Sequence[LogEntry], now_ms: int) -> None:
+        """Adopt the latest CONFIG among entries just appended to our log."""
+        latest = next((e for e in reversed(new) if e.type == CONFIG), None)
+        if latest is not None:
+            self._change_config(list(latest.data["voters"]), latest.index, now_ms)
+
+    def _after_truncate(self, from_index: int, now_ms: int) -> None:
+        """A truncation removed the CONFIG in force: go back to the previous one."""
+        if from_index <= self._config_index:
+            old, was = list(self.voters), self.is_learner
+            self._load_config(from_index - 1)
+            self._config_role(was, now_ms, old)
+
+    def _change_config(self, voters: list[str], index: int, now_ms: int) -> None:
+        """Switch to a new voter set and update our own role and the leader's peer tables."""
+        old, was = list(self.voters), self.is_learner
+        self._set_voters(voters, index)
+        self.stats["config_changes"] += 1
+        self._config_role(was, now_ms, old)
+
+    def _config_role(self, was_learner: bool, now_ms: int, old: list[str]) -> None:
+        """After the voter set changed: become a learner or a follower, and (leader) start
+        tracking new voters and keep sending to removed ones until the change commits."""
+        removed = set(old) - set(self.voters) - {self.node_id}
+        self._learners |= removed          # a removed voter stays as a learner (S28)
+        if self.role is Role.LEADER:
+            for v in self.voters:
+                if v != self.node_id and v not in self._next_index:
+                    self._init_peer(v, now_ms)     # also a check-quorum grace period
+            self._leaving |= removed       # sent the change even when learners pull
+            self._leaving -= set(self.voters)
+        if self.is_learner and not was_learner:
+            self._prevoting = False
+            self._votes = set()
+            self.role = Role.LEARNER
+            self._fire_role_change()
+        elif was_learner and not self.is_learner:
+            self.role = Role.FOLLOWER
+            self._reset_election_timer(now_ms)
+            self._fire_role_change()
 
     def add_learner(self, node_id: str) -> None:
         """Start replicating to an edge node (not logged; runtime configuration)."""
@@ -424,11 +548,12 @@ class RaftNode:
         (``RaftConfig.push_to_learners``, D35)."""
         if self.config.push_to_learners:
             return self._peers()
-        return self._voter_peers()
+        return self._voter_peers() + sorted(self._leaving)
 
     def _peers(self) -> list[str]:
-        """Everyone the leader sends APPEND_ENTRIES to: other voters, then learners."""
-        return self._voter_peers() + sorted(self._learners)
+        """Everyone the leader sends APPEND_ENTRIES to: other voters, removed voters until their
+        removal commits (S28), then learners."""
+        return self._voter_peers() + sorted(self._leaving - self._learners) + sorted(self._learners)
 
     def _new_req_id(self) -> str:
         """Unique request id for a message this node originates."""
@@ -526,6 +651,7 @@ class RaftNode:
         self._last_sent.clear()
         self._clock_offset.clear()
         self._acked_seq.clear()
+        self._leaving.clear()
 
     def _init_peer(self, peer: str, now_ms: int) -> None:
         """Start tracking ``peer``: optimistic next_index (5.3), nothing known to match."""
@@ -599,9 +725,10 @@ class RaftNode:
             self._send_append(p, now_ms)
 
     def _on_request_vote(self, src: str, msg: dict[str, Any], now_ms: int) -> None:
-        """Handle REQUEST_VOTE and pre-vote probes (5.2, 5.4.1, D26)."""
-        if self.is_learner:
-            return  # learners never vote
+        """Handle REQUEST_VOTE and pre-vote probes (5.2, 5.4.1, D26).
+
+        Learners answer too (S28): only candidates that count us as a voter ask, and that
+        happens when we were just added and have not stored the CONFIG entry yet."""
         cand = str(msg["candidate_id"])
         term = int(msg["term"])
         prevote = bool(msg.get("prevote", False))
@@ -760,6 +887,12 @@ class RaftNode:
             # Tell followers right away instead of waiting for the next heartbeat.
             for p in self._push_peers():
                 self._send_append(p, now_ms)
+            if self._leaving and self.commit_index >= self._config_index:
+                for gone in self._leaving - self._learners:   # removal committed (and sent)
+                    for table in (self._next_index, self._match_index, self._last_heard,
+                                  self._last_sent, self._clock_offset, self._acked_seq):
+                        table.pop(gone, None)
+                self._leaving.clear()
 
     def _check_quorum(self, now_ms: int) -> None:
         """D16: step down if a majority of voters was not heard within the maximum timeout.
@@ -833,6 +966,7 @@ class RaftNode:
                     raise AssertionError(f"conflict at committed index {idx} on {self.node_id}")
                 self._storage.truncate_from(idx)
                 self.stats["entries_truncated"] += self._log.truncate_from(idx)
+                self._after_truncate(idx, now_ms)
                 new.append(e)
             # else: same term at same index means the entry is identical (log matching, 5.3)
         if new:
@@ -840,6 +974,7 @@ class RaftNode:
             for e in new:
                 self._log.append(e)
             self.stats["entries_appended"] += len(new)
+            self._config_from(new, now_ms)
         match = prev + len(entries)
         # min(): never commit beyond what the leader has verified we hold. max(): reordered or
         # duplicated heartbeats may carry an older leader_commit; commit never goes back.

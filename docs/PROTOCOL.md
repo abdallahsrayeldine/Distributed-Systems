@@ -375,6 +375,32 @@ Required fields: `action`.
 }
 ```
 
+### ADD_VOTER (added: D35)
+Make a running learner (an edge that has caught up) a voter: one CONFIG entry, one change at a time, only after the NOOP of the leader's term is committed. The answer waits for the commit. Signed with the cluster key on a keyed cluster. From **operator (CLI)** to **leader**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "ADD_VOTER",
+  "from": "ops",
+  "req_id": "ops-m1",
+  "node_id": "e1"
+}
+```
+
+### REMOVE_VOTER (added: D35)
+Make a voter a learner (it keeps running and pulling); never the leader itself. Same rules as ADD_VOTER. From **operator (CLI)** to **leader**.
+Required fields: `node_id`.
+
+```json
+{
+  "type": "REMOVE_VOTER",
+  "from": "ops",
+  "req_id": "ops-m2",
+  "node_id": "n3"
+}
+```
+
 ### LOG_TAIL (added: V08)
 The last `n` committed log entries. The maximum of a MAX_BID shows as "hidden" unless `show_secrets` is true (and, on a cluster with a key, the request is signed; D35). The reply says `redacted`. From **dashboard** to **any node**.
 

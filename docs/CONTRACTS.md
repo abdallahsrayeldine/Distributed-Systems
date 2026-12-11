@@ -33,6 +33,7 @@ Raft does not interpret `type`, `req_id` or `data`.
 | type | data | applied effect |
 |---|---|---|
 | `NOOP` | `{}` | nothing (new leader's first entry, Raft 5.4.2) |
+| `CONFIG` | `{"voters": [ids]}` | nothing in the auction state; Raft adopts the voter set when the entry is appended (D35, S28, V16); `req_id` `config:<term>:<index>` (reserved), exempt from idempotency |
 | `DEPOSIT` | `{"user","amount"}` | `balance[user] += amount` (amount > 0) |
 | `CREATE_AUCTION` | `{"seller","item","start_price","duration_ms","increment"?}` | new auction `a<N>` (N = running counter, starting at 1), `deadline = ts + duration_ms`, `increment` defaults to 1 |
 | `BID` | `{"auction_id","user","amount"}` | manual bid, see 3.2 |
@@ -189,6 +190,11 @@ class RaftNode:
         # group commit (D35, S24): several (type, data, req_id) entries, one storage append (one fsync),
         # one APPEND_ENTRIES round, the same ts for all; their indexes, or None if not leader
     def add_learner(self, node_id: str) -> None / remove_learner(self, node_id: str) -> None   # edge nodes (not logged)
+    def propose_config(self, voters: Sequence[str], now_ms: int) -> tuple[str, int | None]
+        # membership change (D35, S28): ("OK", index) or (code, None) with code NOT_LEADER,
+        # TERM_NOT_READY (the NOOP of this term is not committed), CHANGE_IN_PROGRESS, INVALID
+        # (not exactly one voter added or removed), CANNOT_REMOVE_LEADER. pushed_recently(now_ms):
+        # a leader sent APPEND_ENTRIES within election_timeout_min_ms (a promoted edge stops pulling).
     # Edges pull (D35, S26, V15), with RaftConfig.push_to_learners=False (the node's setting; the core
     # default stays push): the leader sends no APPEND_ENTRIES to learners and lists only pushed-to peers
     # in status()["peers"]. Voter: committed_entries(from_index, max_n), term_at(i). Learner:
@@ -210,7 +216,16 @@ On restart a node replays its whole log through `apply` as commit advances (no s
 included) within `election_timeout_max_ms`. **Pre-vote (D26)**: before a real election a node asks
 for pre-votes (`REQUEST_VOTE` with `"prevote": true`, term = term+1, no state change on either side)
 and only increments its term if a majority would grant; this stops a partitioned or restarted
-node from forcing the stable leader to step down. Learners only receive `APPEND_ENTRIES` and reply.
+node from forcing the stable leader to step down. Learners receive `APPEND_ENTRIES` (or pull) and
+reply; they never campaign. **Membership (D35, S28, V16; thesis 4.1)**: the voter set is the newest
+`CONFIG` entry in the log, committed or not (else the start-up set), and falls back when that entry
+is truncated; it is recomputed at start. Quorums, commit and check-quorum use it at once. A node
+outside it is a learner; one that leaves is kept as a learner by everyone, and the leader sends it
+entries until its removal commits even when learners pull. Learners answer vote requests (only a
+candidate that counts them as voters asks), so a just-added voter that has not stored its `CONFIG`
+yet can help elect a leader. The leader accepts a change only when the entry at its commit index is
+from its own term (its start-of-term NOOP is committed), which closes the published counterexample
+to single-server changes (Ongaro, raft-dev, 2015).
 **Clock bound (D35, S21)**: `REQUEST_VOTE` (pre-vote and real) carries the candidate's `clock_ms`;
 a voter refuses when `|clock_ms - its now| > max_clock_skew_ms` (default 1000, 0 = off). Every
 `APPEND_REPLY` carries the follower's `clock_ms`; the leader estimates the offset as
@@ -345,6 +360,20 @@ voter waits up to `wait_ms` (at most 2 s) for a commit after `prev_index`, then 
 `FETCH_CONFLICT` and the edge drops its last entry and asks again. Edges still forward writes and `READ_INDEX` to the
 leader named in the replies. For the autoscaler the leader takes an edge's load from the `FETCH` it served itself
 (10 s), else from the name-server record (`load`, S25); an edge whose load nobody knows counts as busy, never idle.
+
+**Membership (D35, S28, V16).** `ADD_VOTER {node_id}` and `REMOVE_VOTER {node_id}` go to the leader (others answer
+`NOT_LEADER` with `leader`; `UserClient.membership` and the CLI `add-voter`/`remove-voter` follow it). They are
+operator messages: signed on a keyed cluster (`AUTH_TYPES`). ADD_VOTER needs a known, running node whose commit index
+(asked with STATUS) is within `CATCH_UP_SLACK` = 50 of the leader's, else `UNKNOWN_NODE` / `NOT_CAUGHT_UP`;
+`ALREADY_VOTER` and `NOT_A_VOTER` guard the obvious mistakes; the Raft codes come from `propose_config`. The reply
+waits until the `CONFIG` entry is committed (`OK {index, voters}`, or `TIMEOUT` after `commit_timeout_s`). Every node
+runs the fetch loop, which idles while the node is a voter or a leader has pushed to it recently, so a removed voter
+keeps up by pulling and a promoted edge stops pulling. A node whose membership changes registers again with the name
+server under its new role (`voter`/`edge`); STATUS `node_role` follows it. At start a node reads the newest `CONFIG`
+in its own log first: if there is one it registers with the role it gives, starts Raft from the saved start-up set
+(else the logged set) without waiting for `expected_voters` voter records, and does not rewrite `bootstrap.json`.
+The autoscaler manages only `eN` learners and never reuses the id of a promoted edge. Replacing a dead voter: remove
+it first, then add an edge (never a window with four voters and one of them down).
 
 **STATUS reply** (`RESULT.data`): `{node_id, role, term, leader, commit, applied, last_index, load, ready, voters,
 learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>,

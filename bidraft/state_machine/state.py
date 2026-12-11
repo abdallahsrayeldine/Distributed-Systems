@@ -77,13 +77,17 @@ class AuctionState:
     def apply(self, entry: LogEntry) -> Result:
         """Apply one committed entry in place and return its result.
 
-        ``NOOP`` is exempt from idempotency (3.1). Any other entry whose ``req_id`` was already
-        applied returns the stored result with ``duplicate=True`` and no events. Unknown types
-        (including the reserved ``EXTEND``) are rejected ``INVALID``.
+        ``NOOP`` and ``CONFIG`` (membership, S28) are exempt from idempotency (3.1). Any other
+        entry whose ``req_id`` was already applied returns the stored result with
+        ``duplicate=True`` and no events. Unknown types (including the reserved ``EXTEND``) are
+        rejected ``INVALID``.
         """
         self._expire_sessions(entry.ts)
         if entry.type == "NOOP":
             return self._apply_noop(entry)
+        if entry.type == "CONFIG":
+            # Membership change (D35, S28): Raft acts on it; the auction state does not change.
+            return Result(ok=True, code=results.OK, data={"voters": list(entry.data["voters"])})
         if self._is_foreign_reserved_id(entry):
             # Not stored: a stored answer under ``close:<aid>`` / ``settle:<aid>:<n>`` would be
             # returned to the leader's real CLOSE/SETTLE, which would then never run (ISSUE-101).
@@ -150,7 +154,7 @@ class AuctionState:
         their own req_ids, and the idempotency table is keyed by req_id alone, so without this
         check any client request could occupy the key and block the leader's entry forever.
         """
-        reserved = (("close:", "CLOSE"), ("settle:", "SETTLE"))
+        reserved = (("close:", "CLOSE"), ("settle:", "SETTLE"), ("config:", "CONFIG"))
         return any(entry.req_id.startswith(p) and entry.type != t for p, t in reserved)
 
     @staticmethod
