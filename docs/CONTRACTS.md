@@ -311,9 +311,9 @@ by any node from its own applied state. `SUBSCRIBE {auction_id | "*", since}` ke
 replays buffered events with `index > since`, then sends every new committed event as `EVENT {index, seq, event}`: `index` is the log index (the same on every node) and
 `seq` numbers the events one entry yields (0, 1, ...), so watchers order and de-duplicate by `(index, seq)`. Events come only from applied entries (committed).
 **Fresh reads (D35, S23).** `QUERY` with `fresh: true` is linearizable (Raft thesis 6.4, ReadIndex):
-the leader notes its commit index, sends one heartbeat round (`RaftNode.heartbeat_now`, which stamps
-the round strictly after every earlier message and returns the stamp, ISSUE-428) and waits until a
-majority answered a message with that stamp or a later one (`leadership_confirmed_since`); a follower or edge
+the leader notes its commit index, sends one heartbeat round (`RaftNode.heartbeat_now`, which returns
+the round's id: the sequence number of its first message, larger than any earlier one, ISSUE-428) and
+waits until a majority answered a message of that round or a later one (`leadership_confirmed`); a follower or edge
 asks the leader with `READ_INDEX` (answer `RESULT` with `data.read_index`). The node then waits until
 it has applied that index (at most `commit_timeout_s`) and answers from its own state with
 `read_index` and `fresh: true`; otherwise `UNAVAILABLE`. A leader that is not ready, or cannot reach a

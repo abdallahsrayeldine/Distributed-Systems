@@ -331,6 +331,11 @@ the idle node and none leave the zone.
 Gating S25, the S23 fresh-read scenario failed once in four runs: a leader cut off from everyone
 still confirmed a fresh read. Not S25's doing: a heartbeat sent and answered in the same
 millisecond, just before the read began, counted as an answer to the read's round, because rounds
-were told apart by the millisecond clock. `heartbeat_now` now stamps its round strictly after every
-earlier message and returns the stamp the read waits for. A unit-level regression test reproduces
-the tie deterministically (red before the fix); the scenario then passed 15 runs in a row.
+were told apart by the millisecond clock. The first fix stamped each round one millisecond after
+the last message; a review before merging pointed out that a burst of fresh reads would push
+message times seconds ahead of the clock, which skews the clock-bound offsets of S21 and delays
+heartbeats. Rounds are now numbered instead: the leader's message ids already grow (`n1-<seq>`) and
+followers echo them, so `heartbeat_now` returns the number of its first message and only answers
+to that message or later count. A unit-level regression test reproduces the tie deterministically
+(red before the fix), a second one sends 3000 rounds in one millisecond and checks that message
+times stay on the clock and the leader keeps its followers; the scenario passed 15 runs in a row.

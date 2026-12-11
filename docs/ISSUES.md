@@ -464,7 +464,7 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Date found / by: 2026-12-11, the S23 scenario `test_fresh_reads_never_return_stale_data` (failed about one run in four while S25 was being gated)
 - Symptom: a leader cut off from every peer sometimes still answered a fresh read instead of `UNAVAILABLE`.
 - Root cause: log time has millisecond resolution. `read_index` used its start time as `since` and `leadership_confirmed_since` accepted answers to messages sent at or after it, so a regular heartbeat sent and answered in the same millisecond, just before the read began, confirmed the read. Linearizability needs the confirming round to start after the read index is noted.
-- Fix (commit): `heartbeat_now` stamps its round strictly after every message sent before (`max(now, last sent + 1)`) and returns the stamp; `read_index` waits for answers to that stamp.
+- Fix (commit): rounds are numbered, not timed. The leader's message ids `<node>-<seq>` only grow and followers echo them as `reply_to`; `heartbeat_now` returns the number of the round's first message and `leadership_confirmed(round_id)` counts only answers to that message or later ones. A first attempt stamped the round at `max(now, last sent + 1)`; review showed that a burst of reads would push message times seconds ahead of the clock, skewing the clock-bound offsets (S21) and delaying heartbeats, so it was replaced before merging. Message times stay the real clock.
 - Regression test: tests/regression/test_issue_428_read_index_counted_an_answer_sent_before_the_read.py
 - Status: fixed
 - Lesson: "after" in milliseconds is not "after"; order events with a value that is strictly increasing, not with a coarse clock.

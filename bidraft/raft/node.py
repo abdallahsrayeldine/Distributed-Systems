@@ -143,7 +143,7 @@ class RaftNode:
         self.peer_load: dict[str, float] = {}   # load each peer reported in its last reply
         self._last_sent: dict[str, int] = {}
         self._clock_offset: dict[str, int] = {}  # peer clock minus ours, from APPEND_REPLY
-        self._acked_sent: dict[str, int] = {}    # newest sent_ms of ours a peer answered
+        self._acked_seq: dict[str, int] = {}     # newest seq of our messages a peer answered
 
         self._listeners: list[Callable[[LogEntry, Any], None]] = []
         self.on_role_change: Callable[[Role, int], None] | None = None
@@ -313,26 +313,29 @@ class RaftNode:
     # ------------------------------------------------------------------ ReadIndex (D35, S23)
     def heartbeat_now(self, now_ms: int) -> int | None:
         """Leader: send a heartbeat (or pending entries) to every peer at once (ReadIndex round)
-        and return the round's stamp, to pass to ``leadership_confirmed_since``; None if not
-        leader.
+        and return the round's id, to pass to ``leadership_confirmed``; None if not leader.
 
-        The stamp is strictly later than every message sent before, even within the same
-        millisecond, so only answers to this round (or later ones) confirm it (ISSUE-428)."""
+        The id is the sequence number of the round's first message. Our message ids
+        (``<node>-<seq>``) only grow, so every earlier message has a smaller number and only
+        answers to this round (or later ones) confirm it. Rounds are not told apart by the
+        millisecond clock, where an earlier heartbeat can share the read's millisecond
+        (ISSUE-428)."""
         if self.role is not Role.LEADER:
             return None
-        stamp = max(now_ms, max(self._last_sent.values(), default=now_ms - 1) + 1)
         self._now = now_ms
+        round_id = self._seq + 1
         for p in self._peers():
-            self._send_append(p, stamp)
-        return stamp
+            self._send_append(p, now_ms)
+        return round_id
 
-    def leadership_confirmed_since(self, since_ms: int) -> bool:
-        """True if a majority of voters (us included) answered a message we sent at or after
-        ``since_ms`` in our current term: we were still the leader after that moment, so a read
-        at the commit index noted before it is linearizable (Raft thesis 6.4)."""
+    def leadership_confirmed(self, round_id: int) -> bool:
+        """True if a majority of voters (us included) answered a message of ours numbered
+        ``round_id`` or later in our current term: we were still the leader after that round
+        began, so a read at the commit index noted before it is linearizable (Raft thesis
+        6.4)."""
         if self.role is not Role.LEADER:
             return False
-        acks = 1 + sum(1 for p in self._voter_peers() if self._acked_sent.get(p, -1) >= since_ms)
+        acks = 1 + sum(1 for p in self._voter_peers() if self._acked_seq.get(p, -1) >= round_id)
         return acks >= self.quorum
 
     def add_learner(self, node_id: str) -> None:
@@ -347,7 +350,7 @@ class RaftNode:
         """Stop replicating to an edge node."""
         self._learners.discard(node_id)
         for table in (self._next_index, self._match_index, self._last_heard, self._last_sent,
-                      self._clock_offset, self._acked_sent):
+                      self._clock_offset, self._acked_seq):
             table.pop(node_id, None)
         self.peer_load.pop(node_id, None)
 
@@ -364,6 +367,13 @@ class RaftNode:
         """Unique request id for a message this node originates."""
         self._seq += 1
         return f"{self.node_id}-{self._seq}"
+
+    def _own_seq(self, req_id: Any) -> int | None:
+        """The sequence number in one of our own request ids, or None."""
+        if not isinstance(req_id, str) or not req_id.startswith(self.node_id + "-"):
+            return None
+        tail = req_id[len(self.node_id) + 1:]
+        return int(tail) if tail.isascii() and tail.isdigit() else None
 
     def _send(self, dst: str, msg: dict[str, Any]) -> None:
         """Hand a message to the injected transport."""
@@ -448,7 +458,7 @@ class RaftNode:
         self.peer_load.clear()
         self._last_sent.clear()
         self._clock_offset.clear()
-        self._acked_sent.clear()
+        self._acked_seq.clear()
 
     def _init_peer(self, peer: str, now_ms: int) -> None:
         """Start tracking ``peer``: optimistic next_index (5.3), nothing known to match."""
@@ -632,11 +642,11 @@ class RaftNode:
         self._last_heard[src] = now_ms
         self.peer_load[src] = float(msg.get("load", 0) or 0)
         self._record_clock_offset(src, msg, now_ms)
-        echo = msg.get("echo_ms")
-        if isinstance(echo, int) and echo > self._acked_sent.get(src, -1):
+        seq = self._own_seq(msg.get("reply_to"))
+        if seq is not None and seq > self._acked_seq.get(src, -1):
             # Any answer at our term (success or a log mismatch) means the peer still took us
-            # for its leader when it handled the message we sent at `echo`.
-            self._acked_sent[src] = echo
+            # for its leader when it handled our message number `seq`.
+            self._acked_seq[src] = seq
         if msg["success"]:
             match = min(int(msg["match_index"]), self.last_index)
             if match >= self._match_index[src]:

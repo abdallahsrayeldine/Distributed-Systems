@@ -547,12 +547,12 @@ class Node:
         if raft.role is not Role.LEADER or not gateway.ready():
             return None
         index, term = raft.commit_index, raft.term
-        stamp = raft.heartbeat_now(self.now())   # strictly after every earlier send (ISSUE-428)
-        if stamp is None:
+        round_id = raft.heartbeat_now(self.now())   # numbered after every earlier send (428)
+        if round_id is None:
             return None
         loop = asyncio.get_running_loop()
         give_up = loop.time() + raft.config.election_timeout_max_ms / 1000.0
-        while not raft.leadership_confirmed_since(stamp):
+        while not raft.leadership_confirmed(round_id):
             if raft.role is not Role.LEADER or raft.term != term or loop.time() > give_up:
                 return None
             await asyncio.sleep(0.005)
