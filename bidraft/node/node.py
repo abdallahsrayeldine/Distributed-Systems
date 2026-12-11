@@ -47,6 +47,9 @@ from bidraft.transport.server import MessageServer, Reply
 DUTY_PERIOD_MS = 50
 AUTOSCALE_PERIOD_MS = 1000
 REFRESH_PERIOD_S = 1.0
+FETCH_WAIT_MS = 500            # edges pull (D35, S26): how long a voter holds an empty FETCH
+MAX_FETCH_WAIT_MS = 2000
+EDGE_LOAD_MAX_AGE_S = 10.0     # a load an edge sent with FETCH counts for this long
 MAX_LOG_TAIL = 500
 
 
@@ -61,6 +64,12 @@ class Node:
         self.roles: dict[str, str] = {}
         self.raft: RaftNode | None = None
         self._read_seq = 0                       # READ_INDEX request ids (fresh reads, D35)
+        self.zones: dict[str, str] = {cfg.id: cfg.zone}   # node id -> zone (D35, S25)
+        self.ns_loads: dict[str, float] = {}     # load per node from the name-server records
+        self._fetch_loads: dict[str, tuple[float, float]] = {}   # edge -> (load, monotonic)
+        self._applied_wake = asyncio.Event()     # set (and replaced) after every apply
+        self._fetch_seq = 0
+        self.fetch_source: str | None = None     # edge: the voter it currently fetches from
         self.state = AuctionState()
         self.gateway: Gateway | None = None
         self.duties: LeaderDuties | None = None
@@ -128,6 +137,10 @@ class Node:
         for r in records:
             self.addrs[r["node_id"]] = (str(r["host"]), int(r["port"]))
             self.roles[r["node_id"]] = str(r["role"])
+            self.zones[r["node_id"]] = str(r.get("zone") or "")
+            load = r.get("load")
+            if isinstance(load, (int, float)) and not isinstance(load, bool):
+                self.ns_loads[r["node_id"]] = float(load)
 
     def learn_lookup(self, records: list[dict[str, Any]]) -> None:
         """Apply a full name-server lookup: learn the records and forget edge nodes that left.
@@ -141,6 +154,7 @@ class Node:
             if gone not in alive:
                 self.roles.pop(gone, None)
                 self.addrs.pop(gone, None)
+                self.ns_loads.pop(gone, None)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -171,6 +185,9 @@ class Node:
 
             self.launcher_client = PeerClient(launcher_addr, cfg.id, None, logger=self.log.log)
         self._tasks.append(asyncio.ensure_future(self._tick_loop()))
+        assert self.raft is not None
+        if cfg.is_edge and not self.raft.config.push_to_learners:
+            self._tasks.append(asyncio.ensure_future(self._fetch_loop()))
         if cfg.name_server is not None:
             self._tasks.append(asyncio.ensure_future(self._refresh_loop()))
         self._emit("node_ready", voters=voters)
@@ -229,6 +246,7 @@ class Node:
             for pid, p in cfg.peers.items():
                 if pid != cfg.id:
                     self.addrs[pid] = (str(p["host"]), int(p["port"]))
+                    self.zones[pid] = str(p.get("zone") or "")
                 self.roles[pid] = str(p.get("role", VOTER))
             voters = sorted(pid for pid, role in self.roles.items() if role == VOTER)
         if cfg.role == VOTER and cfg.id not in voters:
@@ -317,9 +335,12 @@ class Node:
         cfg = self.cfg
         assert self.client is not None
         client = self.client
+        # Edges pull committed entries from a voter (D35, S26) unless the config says push.
+        tunables: dict[str, Any] = {"push_to_learners": False, **cfg.raft}
+        raft_cfg = RaftConfig(**tunables)
         raft = RaftNode(
             cfg.id, voters, storage, lambda dst, msg: client.send(dst, msg), self._apply,
-            random.Random(cfg.seed), RaftConfig(**cfg.raft), learner=cfg.is_edge,
+            random.Random(cfg.seed), raft_cfg, learner=cfg.is_edge,
             learners=self._edge_ids())
         self.raft = raft
         self.gateway = Gateway(cfg.id, raft, self.state, self.now, self.address_of,
@@ -365,6 +386,8 @@ class Node:
     def _on_applied(self, entry: LogEntry, result: Result) -> None:
         """After every apply: wake writers, publish events, update metrics."""
         assert self.gateway is not None and self.duties is not None
+        wake, self._applied_wake = self._applied_wake, asyncio.Event()
+        wake.set()                                   # long-polling FETCH requests (D35, S26)
         self.gateway.on_applied(entry, result)
         self.duties.applied(entry)
         if result.events and not result.duplicate:
@@ -417,10 +440,24 @@ class Node:
         voter_loads = {self.cfg.id: self.load()}
         voter_loads.update({p: raft.peer_load.get(p, 0.0) for p in raft.voters
                             if p != self.cfg.id})
-        edge_loads = {e: raft.peer_load.get(e, 0.0) for e in raft.learners}
+        edge_loads = {e: self._edge_load(e) for e in raft.learners}
         action = self.autoscaler.decide(voter_loads, edge_loads, now)
         if action is not None:
             self._tasks.append(asyncio.ensure_future(self._scale(action[0], action[1])))
+
+    def _edge_load(self, edge: str) -> float:
+        """Load of an edge node for the autoscaler. With pull (D35, S26) the leader hears from
+        an edge only if the edge fetches from it, so the name-server record (whose heartbeats
+        carry the load, S25) is the main source. An unknown load is infinite: an edge nobody
+        has heard about is never taken for idle and stopped."""
+        raft = self.raft
+        assert raft is not None
+        if raft.config.push_to_learners:
+            return raft.peer_load.get(edge, 0.0)
+        fetched = self._fetch_loads.get(edge)
+        if fetched is not None and time.monotonic() - fetched[1] < EDGE_LOAD_MAX_AGE_S:
+            return fetched[0]
+        return self.ns_loads.get(edge, float("inf"))
 
     async def _scale(self, kind: str, edge_id: str | None) -> None:
         """Ask a launcher to start a new edge node or stop an existing one."""
@@ -522,6 +559,8 @@ class Node:
                 self.bid_latency.record((time.monotonic() - started) * 1000)
         elif kind == "QUERY":
             await reply(await self._fresh_query(msg) if msg.get("fresh") else self._query(msg))
+        elif kind == "FETCH":
+            await reply(await self._serve_fetch(msg))
         elif kind == "READ_INDEX":
             index = await self.read_index()
             await reply(self._result(True, "OK", {"read_index": index}) if index is not None
@@ -537,6 +576,105 @@ class Node:
             await reply(self._result(True, "OK", self.metrics()))
         else:
             await reply(self._result(False, "UNSUPPORTED", {"type": kind}))
+
+    # ------------------------------------------------------------------ edges pull (D35, S26)
+    async def _serve_fetch(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """Voter: answer an edge's FETCH with committed entries after `prev_index`.
+
+        Long poll: with nothing new, wait up to `wait_ms` for a commit. Committed entries never
+        change, so any voter is a safe source. `prev_term` is checked like Raft's consistency
+        check: if we hold `prev_index` committed with another term, the edge's tail never
+        committed (left from push replication) and the answer is `FETCH_CONFLICT`."""
+        raft = self.raft
+        assert raft is not None
+        if raft.is_learner:
+            return self._result(False, "NOT_VOTER", {"leader": raft.leader_id})
+        try:
+            prev, prev_term = int(msg["prev_index"]), int(msg["prev_term"])
+            limit = max(1, min(int(msg.get("max", 64)), 512))
+            wait_ms = max(0, min(int(msg.get("wait_ms", 0)), MAX_FETCH_WAIT_MS))
+            load = float(msg.get("load", 0) or 0)
+        except (TypeError, ValueError):
+            return self._result(False, "INVALID", {"error": "bad FETCH fields"})
+        if prev < 0:
+            return self._result(False, "INVALID", {"error": "prev_index must be >= 0"})
+        self._fetch_loads[str(msg.get("from"))] = (load, time.monotonic())
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + wait_ms / 1000.0
+        while raft.commit_index <= prev and not self.stop_event.is_set():
+            left = give_up - loop.time()
+            if left <= 0:
+                break
+            try:
+                await asyncio.wait_for(self._applied_wake.wait(), left)
+            except asyncio.TimeoutError:
+                break
+        view = {"commit": raft.commit_index, "term": raft.term, "leader": raft.leader_id}
+        if prev <= raft.commit_index and raft.term_at(prev) != prev_term:
+            return self._result(False, "FETCH_CONFLICT", view)
+        entries = raft.committed_entries(prev + 1, limit)
+        return self._result(True, "OK", {**view, "entries": [e.to_dict() for e in entries]})
+
+    def _fetch_sources(self) -> list[str]:
+        """Voters to fetch from, best first: same zone first (S25), then the others; without a
+        zone the start is spread by the edge's id so edges do not all pick the same voter."""
+        assert self.raft is not None
+        voters = [v for v in sorted(self.raft.voters) if v in self.addrs and v != self.cfg.id]
+        if not voters:
+            return []
+        if self.cfg.zone:
+            return sorted(voters, key=lambda v: (self.zones.get(v, "") != self.cfg.zone, v))
+        start = sum(map(ord, self.cfg.id)) % len(voters)
+        return voters[start:] + voters[:start]
+
+    async def _fetch_loop(self) -> None:
+        """Edge: keep pulling committed entries from a voter (D35, S26). A source that fails,
+        or has nothing new three times in a row, is replaced by the next one."""
+        raft, client = self.raft, self.client
+        assert raft is not None and client is not None
+        turn = empty = 0
+        while not self.stop_event.is_set():
+            sources = self._fetch_sources()
+            if not sources:
+                await asyncio.sleep(0.2)
+                continue
+            src = sources[turn % len(sources)]
+            self.fetch_source = src
+            self._fetch_seq += 1
+            msg = {"type": "FETCH", "from": self.cfg.id,
+                   "req_id": "%s-f-%d" % (self.cfg.id, self._fetch_seq),
+                   "prev_index": raft.last_index, "prev_term": raft.last_term,
+                   "max": raft.config.max_entries_per_append, "wait_ms": FETCH_WAIT_MS,
+                   "load": self.load()}
+            try:
+                reply = await client.request(src, msg, FETCH_WAIT_MS / 1000.0 + 2.0)
+            except (asyncio.TimeoutError, ConnectionError, ValueError):
+                turn, empty = turn + 1, 0
+                await asyncio.sleep(0.1)
+                continue
+            data = reply.get("data") or {}
+            if reply.get("code") == "FETCH_CONFLICT":
+                dropped = raft.drop_conflicting_last()
+                self._emit("fetch_conflict", source=src, index=raft.last_index + dropped)
+                if not dropped:
+                    turn += 1
+                    await asyncio.sleep(0.2)
+                continue
+            if not reply.get("ok"):
+                turn, empty = turn + 1, 0
+                await asyncio.sleep(0.1)
+                continue
+            entries = [LogEntry.from_dict(d) for d in data.get("entries", [])]
+            leader = data.get("leader")
+            got = raft.install_committed(entries, int(data.get("commit", 0)),
+                                         int(data.get("term", 0)),
+                                         str(leader) if leader else None, self.now())
+            if got:
+                empty = 0
+            else:
+                empty += 1
+                if empty >= 3:
+                    turn, empty = turn + 1, 0
 
     async def read_index(self) -> int | None:
         """Leader: ReadIndex (Raft thesis 6.4, D35/S23). Note the commit index, send one heartbeat
@@ -640,6 +778,7 @@ class Node:
             "raft_stats": s["stats"], "gateway_stats": dict(self.gateway.stats),
             "address": {"host": self.cfg.host, "port": self.port},
             "autoscale": {"enabled": self.autoscale_cfg.enabled, "recent": list(self.scale_log)},
+            "zone": self.cfg.zone, "fetch_source": self.fetch_source,
         }
 
     def metrics(self) -> dict[str, Any]:

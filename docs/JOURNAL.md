@@ -339,3 +339,24 @@ followers echo them, so `heartbeat_now` returns the number of its first message 
 to that message or later count. A unit-level regression test reproduces the tie deterministically
 (red before the fix), a second one sends 3000 rounds in one millisecond and checks that message
 times stay on the clock and the leader keeps its followers; the scenario passed 15 runs in a row.
+
+## 2026-12-11: S26 edges pull committed entries
+Edges were meant to take load off the leader, yet every edge added replication work to it. Now an
+edge long-polls `FETCH` at a voter, its own zone first, and the leader sends edges nothing (V15).
+Committed entries never change, so any voter can serve them; the voter still checks the edge's last
+entry (`prev_index`, `prev_term`) like Raft's consistency check, because svm data directories from
+the push era can end in entries that never committed. The first version dropped everything after
+the edge's commit index on a conflict, which after a restart (commit index 0) meant the whole log;
+it now drops one entry per conflict, like Raft's step back. Edges keep forwarding writes and
+`READ_INDEX` to the leader named in the replies. The Raft core keeps push as its default (its learner
+tests are unchanged) and the node turns it off.
+
+Two side effects needed care. The autoscaler read edge load from the edges' replies to the leader,
+which no longer exist: the leader now uses the load from a `FETCH` it served itself, else the
+name-server record (S25 heartbeats carry load; every autoscaling setup has a name server because
+edges are found through it), and an edge whose load nobody knows counts as busy, so it is never
+stopped on a missing figure. The dashboard drew a replication arrow to every peer in the leader's
+status, so edges would have looked permanently behind; the leader now lists only the peers it
+replicates to, and an edge's STATUS says which voter it fetches from. Latency trade-off, stated in
+RESULTS: a follower learns of a commit one append later, so an edge fetching from a follower trails
+by up to one heartbeat when the cluster is idle; the old fan-out numbers were measured with push.

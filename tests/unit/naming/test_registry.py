@@ -14,7 +14,7 @@ def test_register_returns_srv_style_record():
     reg = make()
     rec = reg.register("n1", "voter", "10.0.0.1", 47001, now_ms=0)
     assert rec == {"node_id": "n1", "role": "voter", "host": "10.0.0.1", "port": 47001,
-                   "priority": 0, "weight": 100, "ttl_s": 30, "zone": ""}
+                   "priority": 0, "weight": 100, "ttl_s": 30, "zone": "", "load": 0.0}
 
 
 def test_ttl_is_capped_at_60_seconds_and_floored_at_1():

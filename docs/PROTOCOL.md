@@ -263,6 +263,23 @@ Ask the leader for a read index: it notes its commit index, confirms with one he
 }
 ```
 
+### FETCH (added: D35)
+Edges pull (D35): ask a voter for committed entries after `prev_index`; the voter holds the request up to `wait_ms` when there is nothing new and answers `RESULT` with `data.entries`, `commit`, `term` and `leader`, or `FETCH_CONFLICT` when it holds `prev_index` committed with another term than `prev_term`. `load` is the edge's load (autoscaler). From **edge node** to **any voter**.
+Required fields: `prev_index`, `prev_term`.
+
+```json
+{
+  "type": "FETCH",
+  "from": "e1",
+  "req_id": "e1-f-7",
+  "prev_index": 41,
+  "prev_term": 3,
+  "max": 64,
+  "wait_ms": 500,
+  "load": 12
+}
+```
+
 ### SUBSCRIBE
 Watch one auction (or `*` for all). `since` replays committed events after that log index. From **watcher** to **any node**.
 Required fields: `auction_id`.

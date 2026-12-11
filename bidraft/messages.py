@@ -143,6 +143,16 @@ SPECS: list[MessageSpec] = [
         (),
         _ex("READ_INDEX", "n2", "n2-ri-1"), added="D35"),
     MessageSpec(
+        "FETCH", CLIENT, "edge node", "any voter",
+        "Edges pull (D35): ask a voter for committed entries after `prev_index`; the voter holds "
+        "the request up to `wait_ms` when there is nothing new and answers `RESULT` with "
+        "`data.entries`, `commit`, `term` and `leader`, or `FETCH_CONFLICT` when it holds "
+        "`prev_index` committed with another term than `prev_term`. `load` is the edge's load "
+        "(autoscaler).",
+        ("prev_index", "prev_term"),
+        _ex("FETCH", "e1", "e1-f-7", prev_index=41, prev_term=3, max=64, wait_ms=500, load=12),
+        added="D35"),
+    MessageSpec(
         "SUBSCRIBE", CLIENT, "watcher", "any node",
         "Watch one auction (or `*` for all). `since` replays committed events after that "
         "log index.",

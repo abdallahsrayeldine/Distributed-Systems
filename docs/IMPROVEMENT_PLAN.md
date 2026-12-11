@@ -85,7 +85,7 @@ Size: S = up to a day, M = a few days, L = a week or more. "Rec." = recommended 
 | S23 | ReadIndex and follower reads | #11 | done |
 | S24 | Group commit; early reject | #12 | done |
 | S25 | Zones; SRV priority and weight; client-side selection | #14, LB | done |
-| S26 | Edges pull committed entries | #13 | todo |
+| S26 | Edges pull committed entries | #13 | done |
 | S27 | HMAC on node and control messages; admin redaction | #23, #5 | todo |
 | S28 | Single-server membership change, after the start-of-term NOOP commits | #15 | todo |
 | S28b | Dashboard Kill/Restart/Start defect (ISSUE, red test first) | Dash | todo |

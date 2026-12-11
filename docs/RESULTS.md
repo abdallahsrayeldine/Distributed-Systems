@@ -33,6 +33,9 @@ machines and a disk flush in the path.
 
 ## 2. Live-feed fan-out, with and without edge nodes
 
+(Measured while the leader still pushed the log to edges. Since S26 (D35, V15) edges pull committed
+entries from a voter; E3/S29 measures the pull design against these numbers.)
+
 200 and 600 watchers (all auctions, from "now") spread round robin over the listed nodes, with
 four bidders at full speed. Event latency is the time from sending a bid to a watcher receiving
 its BID event, measured in one process (no clock skew).
