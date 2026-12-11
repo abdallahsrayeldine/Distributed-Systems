@@ -152,3 +152,41 @@ def test_duplicate_deposit_is_not_counted_twice():
     report = run({"n1": log}, {"n1": 9})
     assert report.ok, [v.message for v in report.violations]
     assert report.stats["deposits"] == 200
+
+
+class NoFailoverExtension(AuctionState):
+    """Bug: the new leader's NOOP does not extend auctions ending inside the window."""
+
+    def _apply_noop(self, entry):
+        from bidraft.state_machine.results import OK, Result
+        return Result(ok=True, code=OK)
+
+
+class DeadlineGoesBack(AuctionState):
+    """Bug: a bid shortens the auction."""
+
+    def apply(self, entry):
+        result = super().apply(entry)
+        if entry.type == "BID" and result.ok:
+            self.auctions[entry.data["auction_id"]].deadline -= 5000
+        return result
+
+
+def _failover_history() -> list[LogEntry]:
+    """The auction ends at 121000; a new leader's NOOP comes at 100000, 21 s before the end."""
+    return history()[:6] + [entry(7, "NOOP", {}, 100000, "n2-noop-2", term=2)]
+
+
+def test_failover_extension_holds_with_the_real_state_machine():
+    report = run({"n1": _failover_history()}, {"n1": 7})
+    assert report.ok, report.violations
+
+
+def test_missing_failover_extension_violates_invariant_7():
+    report = run({"n1": _failover_history()}, {"n1": 7}, state_factory=NoFailoverExtension)
+    assert [v.invariant for v in report.violations] == [7]
+
+
+def test_a_deadline_moving_back_violates_invariant_7():
+    report = run({"n1": history()[:6]}, {"n1": 6}, state_factory=DeadlineGoesBack)
+    assert any(v.invariant == 7 for v in report.violations)

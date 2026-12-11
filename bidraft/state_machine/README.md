@@ -29,6 +29,9 @@ dict with `type`, `index` (log index) and `ts` (entry time) plus the fields list
   Rejections are stored too, except `TOO_EARLY`, `NOT_CLOSED` and a `STALE_ATTEMPT` for an attempt still ahead (`data.ahead=true`), which are state dependent: the
   leader retries CLOSE with the same id `close:<aid>` after an extension, so storing the first
   rejection would block the auction from ever closing.
+* Failover extension (D35, S22, V14): `apply(NOOP)` (first entry of every new leader) extends every
+  open auction that ends within the anti-sniping window after the NOOP, or is already overdue, to
+  `ts + window`, with `EXTENDED` events carrying `reason: failover`.
 * Client sessions (D35, ISSUE-427, `sessions.py`): a `req_id` of the form `<client>#<seq>` is kept
   per client session instead of in the plain table. An entry's `data.acked` (lowest sequence
   number the client still waits for) drops older answers; a later entry below that number is

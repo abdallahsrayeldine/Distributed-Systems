@@ -116,6 +116,13 @@ repeats. Uses only `entry.ts`.
 ### 3.3 Time and the deadline
 A bid whose `entry.ts >= deadline` is rejected `AUCTION_CLOSED` even if CLOSE is not yet in the log.
 
+### 3.3b NOOP: failover extension (D35, S22, V14)
+`NOOP` is the first entry of every new leader. Applying it sets `deadline = ts + 60000` for every
+`open` auction whose deadline is below that (including auctions already past their deadline that the
+old leader never closed) and emits one `EXTENDED` event per auction with `reason: "failover"`; the
+result data is `{"extended": [auction ids in creation order]}` (empty data when none). Nothing else
+changes; `NOOP` stays exempt from idempotency.
+
 ### 3.4 CLOSE
 `CLOSE` is valid only if status is open **and** `entry.ts >= deadline`; otherwise it is rejected with
 code `TOO_EARLY` (an extension happened meanwhile) or `AUCTION_CLOSED` (already closed) and changes

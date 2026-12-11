@@ -18,6 +18,8 @@ rather than trusted.
   6  a minority partition never commits anything                         (follows from 1 and 5:
      a minority commit would diverge from the majority log or drop a confirmed bid; the
      simulator scenarios additionally assert the commit index of isolated nodes)
+  7  deadlines never move backwards, and after a new leader's NOOP no open auction ends within
+     the anti-sniping window (failover extension, D35/S22)                (replay)
 """
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -25,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from bidraft.entries import LogEntry
+from bidraft.state_machine import state as state_module
 from bidraft.state_machine.state import AuctionState
 
 BID_TYPES = ("BID", "MAX_BID")
@@ -62,7 +65,7 @@ def _same(a: LogEntry, b: LogEntry) -> bool:
 def check(logs: Mapping[str, Sequence[LogEntry]], commit: Mapping[str, int],
           confirmed: Sequence[Mapping[str, Any]] | None = None,
           state_factory: Callable[[], AuctionState] = AuctionState) -> Report:
-    """Verify invariants 1-6. `confirmed` is a list of `{"req_id": ..., "index": optional}`."""
+    """Verify invariants 1-7. `confirmed` is a list of `{"req_id": ..., "index": optional}`."""
     report = Report()
     committed: dict[str, list[LogEntry]] = {}
 
@@ -124,6 +127,28 @@ def check(logs: Mapping[str, Sequence[LogEntry]], commit: Mapping[str, int],
     return report
 
 
+def _check_deadlines(state: AuctionState, entry: LogEntry, created: Any,
+                     deadlines: dict[str, int], report: Report) -> None:
+    """Invariant 7: a deadline never moves back; a new leader's NOOP leaves every open auction at
+    least the anti-sniping window. Deadlines are set at creation (``created`` = the new auction's
+    id from the result) and change only on bids and NOOPs, so only those auctions are looked at."""
+    if entry.type == "NOOP":
+        views = state.list_auctions()
+    else:
+        one = state.get_auction(str(entry.data.get("auction_id") or created))
+        views = [one] if one is not None else []
+    for v in views:
+        before = deadlines.get(v["id"])
+        if before is not None and v["deadline"] < before:
+            report.add(7, "deadline of %s moved back from %d to %d at index %d"
+                       % (v["id"], before, v["deadline"], entry.index))
+        deadlines[v["id"]] = v["deadline"]
+        window = state_module.ANTI_SNIPE_WINDOW_MS   # read late: tests shorten the window
+        if entry.type == "NOOP" and v["status"] == "open" and v["deadline"] < entry.ts + window:
+            report.add(7, "after the new leader's NOOP at index %d auction %s still ends at %d, "
+                       "inside the anti-sniping window" % (entry.index, v["id"], v["deadline"]))
+
+
 def _replay(entries: Sequence[LogEntry], report: Report,
             state_factory: Callable[[], AuctionState]) -> None:
     """Replay entries and verify bids, outcomes and money independently of the state machine."""
@@ -132,10 +157,12 @@ def _replay(entries: Sequence[LogEntry], report: Report,
     settled: Counter[str] = Counter()
     expected: Counter[str] = Counter()
     seen_req: set[str] = set()
+    deadlines: dict[str, int] = {}
     for entry in entries:
         view = (state.get_auction(str(entry.data.get("auction_id")))
                 if entry.type in BID_TYPES or entry.type in ("CLOSE", "SETTLE") else None)
         result = state.apply(entry)
+        _check_deadlines(state, entry, result.data.get("auction_id"), deadlines, report)
         first_time = entry.req_id not in seen_req
         seen_req.add(entry.req_id)
         if entry.type in BID_TYPES and result.ok and not result.duplicate:

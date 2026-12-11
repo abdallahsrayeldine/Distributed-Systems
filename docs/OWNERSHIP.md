@@ -14,7 +14,7 @@ is ready. Everything is also written in `docs/` so any member can answer for any
 | Launcher | `bidraft/launcher/` | _name_ | one small supervisor per machine: spawn, kill (hard), restart, start/stop edge nodes | kill, restart, edges | why a launcher at all (no root, no containers) |
 | Edge nodes and autoscaler | `bidraft/node/autoscaler.py` | _name_ | non-voting copies of the log serve watchers; the leader adds or removes them by load | edges | why they cannot vote (quorum stays 2 of 3) |
 | Fault layer | `bidraft/faults/` | _name_ | drop, delay and partition rules applied at the transport | partition | one-sided partition, ISSUE-501 |
-| Invariant checker | `bidraft/checker/` | _name_ | reads the logs after a run and proves invariants 1-6 | after kill, restart, partition, nsdown | what each invariant means (SPECS) |
+| Invariant checker | `bidraft/checker/` | _name_ | reads the logs after a run and proves invariants 1-7 | after kill, restart, partition, nsdown | what each invariant means (SPECS) |
 | Dashboard | `bidraft/dashboard/` | _name_ | user view (auction, bid, countdown) and admin view (nodes, leader, faults, checker) | all (visual) | where it runs (laptop, over the tunnels) |
 | Load generator and measurements | `bidraft/loadgen/`, `tools/measure.py` | _name_ | closed-loop bidders, watcher fan-out, failover timing | none (report) | what `RESULTS.md` shows and does not show |
 | Deployment and demo runner | `bidraft/deploy/`, `tools/deploy.py`, `tools/demo.py`, `bidraft/demo/` | _name_ | one command deploys to the three svm machines; the demo steps are code | all | how to run it again |
