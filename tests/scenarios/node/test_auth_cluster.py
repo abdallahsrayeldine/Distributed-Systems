@@ -182,6 +182,13 @@ def test_a_client_with_the_key_accepts_every_kind_of_reply(tmp_path: Path) -> No
                 assert (await ops.read("QUERY", node=node, what="auctions"))["ok"]
             assert ops._client.stats["recv_unauthenticated"] == 0
             assert all(n.server.stats["unauthenticated"] == 0 for n in c.nodes.values())
+            # membership changes (S28) are operator messages: unsigned ones are refused, the
+            # leader's catch-up STATUS to the edge is signed, and a keyed request goes through
+            r = await c.client("mallory").membership("ADD_VOTER", "e1")
+            assert not r["ok"] and r["code"] == "UNAUTHENTICATED", r
+            r = await ops.membership("ADD_VOTER", "e1")
+            assert r["ok"] and "e1" in r["data"]["voters"], r
+            assert ops._client.stats["recv_unauthenticated"] == 0
         finally:
             await ops.close()
             await c.stop()
