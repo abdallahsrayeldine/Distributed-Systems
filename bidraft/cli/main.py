@@ -80,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="STATUS of every node")
 
+    for name, what in (("add-voter", "make a caught-up edge node a voter"),
+                       ("remove-voter", "make a voter a learner (never the leader)")):
+        sub.add_parser(name, help=what + " (D35; one change at a time)").add_argument("node_id")
     f = sub.add_parser("fault", help="inject a fault into one node (testing only)")
     f.add_argument("target_node")
     f.add_argument("action", choices=["partition", "heal", "drop_to", "drop_from", "delay_to",
@@ -226,6 +229,9 @@ async def run(args: argparse.Namespace) -> int:
             return 0
         if args.cmd == "status":
             return await show_status(client, cluster, args)
+        if args.cmd in ("add-voter", "remove-voter"):
+            kind = "ADD_VOTER" if args.cmd == "add-voter" else "REMOVE_VOTER"
+            return show_result(args, await client.membership(kind, args.node_id))
         if args.cmd == "fault":
             reply = await client.read("FAULT", node=args.target_node, action=args.action,
                                       targets=args.targets, ms=args.ms, jitter_ms=args.jitter_ms)

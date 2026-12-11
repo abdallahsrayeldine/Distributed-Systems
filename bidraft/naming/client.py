@@ -86,18 +86,19 @@ class NameClient:
             return await poll()
         return await asyncio.wait_for(poll(), timeout_s)
 
-    async def keep_alive(self, node_id: str, role: str, host: str, port: int,
+    async def keep_alive(self, node_id: str, role: str | Callable[[], str], host: str, port: int,
                          interval_s: float, stop: asyncio.Event, zone: str = "",
                          load: Callable[[], float] | None = None) -> None:
         """Heartbeat every `interval_s` (with `load()` if given) until `stop` is set; re-register
-        (with the same zone) when forgotten.
+        (with the same zone, and the role `role()` gives now if it is callable) when forgotten.
 
         Errors (name server down) are swallowed: the node keeps running and retries.
         """
         while not stop.is_set():
             try:
                 if not await self.heartbeat(node_id, None if load is None else load()):
-                    await self.register(node_id, role, host, port, zone=zone)
+                    await self.register(node_id, role() if callable(role) else role, host,
+                                        port, zone=zone)
             except (asyncio.TimeoutError, ConnectionError):
                 pass
             try:

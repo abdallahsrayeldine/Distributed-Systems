@@ -213,14 +213,17 @@ def test_after_check_quorum_node_grants_votes_again():
     assert rig.take(rpc.VOTE)[0][1]["granted"] is True
 
 
-def test_learner_never_votes_never_campaigns_and_adopts_leader_term():
+def test_learner_never_campaigns_answers_votes_and_adopts_leader_term():
+    """A learner answers vote requests since S28 (a just-added voter may not have stored its
+    CONFIG yet; thesis 4.1); only candidates that count it as a voter ask. It never campaigns."""
     rig = Rig(node_id="e1", learner=True)
     assert rig.node.role is Role.LEARNER
     rig.node.receive("n2", vote_req("n2", 1), 0)
     rig.node.receive("n2", vote_req("n2", 2, prevote=True), 0)
+    assert [m["granted"] for _d, m in rig.take(rpc.VOTE)] == [True, True]
     rig.node.tick(10_000)
     rig.node.tick(20_000)
-    assert rig.take() == []
+    assert rig.take() == []                                  # no pre-vote, no vote request
     rig.node.receive("n2", append_msg(3, 0, 0, [entry(1, 3)]), 30_000)
     assert rig.node.role is Role.LEARNER and rig.node.term == 3
     reply = rig.take(rpc.APPEND_REPLY)[0][1]

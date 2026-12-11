@@ -487,3 +487,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Status: fixed
 - Lesson: the laptop's Python is newer than the svm machines' (D20); catch `asyncio.TimeoutError` and let the 3.10 CI job decide.
 
+## ISSUE-431: a handler task cancelled before it started left its coroutine never awaited
+- Date found / by: 2026-12-11, local full run on the S28 branch (a RuntimeWarning in `tests/scenarios/loadgen/test_loadgen.py::test_watchers_receive_every_accepted_bid_through_voters_and_edges`)
+- Symptom: `RuntimeWarning: coroutine 'Node._handle_client' was never awaited` at node shutdown; the test still passed.
+- Root cause: with `concurrent_async=True`, `MessageServer._spawn` wraps the handler coroutine in a task, and `stop()` cancels the connection's tasks. A task cancelled before its first step never runs its body, so the coroutine it holds is never awaited. The race existed before; S28 changed the timing enough to hit it.
+- Fix (commit): a done callback closes the coroutine when its task was cancelled before it started.
+- Regression test: tests/regression/test_issue_431_handler_cancelled_before_start_was_never_awaited.py::test_a_handler_cancelled_before_it_starts_is_closed
+- Status: fixed
+- Lesson: a coroutine handed to a task is only safe once the task has started; cancellation before that needs explicit cleanup.
+

@@ -31,7 +31,9 @@ Values marked *tunable* live in config, never in code.
 ## Raft
 | Spec | Value | Source |
 |---|---|---|
-| Voters | 3 (4 and 5 for scaling runs, set at start-up) | Plan 1, 8 |
+| Voters | 3 (4 and 5 for scaling runs) at start-up; since S28 changeable at runtime, one voter at a time | Plan 1, 8; D35 |
+| Membership change | `CONFIG` entry with the whole voter set, in force when appended (committed or not), undone when truncated; the leader accepts a change only after the NOOP of its term is committed (`TERM_NOT_READY`), never while an earlier change is uncommitted (`CHANGE_IN_PROGRESS`), only one voter added or removed (`INVALID`), never itself (`CANNOT_REMOVE_LEADER`); a removed voter stays a learner; learners answer vote requests | D35, S28, V16; Raft thesis 4.1; Ongaro 2015 |
+| ADD_VOTER catch-up | the candidate's commit index (asked with STATUS) within 50 entries of the leader's (`CATCH_UP_SLACK`), else `NOT_CAUGHT_UP` | D35, S28 |
 | Heartbeat | 100 ms, *tunable* | Plan 5.1 |
 | Election timeout | random 500-1000 ms, *tunable* | Plan 5.1 |
 | Clock bound | `max_clock_skew_ms` 1000, *tunable* (0 = off): voters refuse a candidate whose clock is further away; a leader steps down when fewer than a majority of voters (itself included) are within it; offsets from `APPEND_REPLY` (`clock_ms`, Cristian) | D35, S21 |

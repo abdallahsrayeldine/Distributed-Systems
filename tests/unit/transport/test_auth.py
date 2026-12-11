@@ -53,7 +53,7 @@ def test_messages_older_or_further_ahead_than_the_window_are_refused() -> None:
 
 def test_only_node_and_control_types_require_a_mac() -> None:
     for t in ("APPEND_ENTRIES", "REQUEST_VOTE", "FETCH", "READ_INDEX", "FAULT", "REGISTER",
-              "HEARTBEAT", "SPAWN", "KILL", "LIST"):
+              "HEARTBEAT", "SPAWN", "KILL", "LIST", "ADD_VOTER", "REMOVE_VOTER"):
         assert Authenticator.required({"type": t}) and t in AUTH_TYPES
     for t in ("PLACE_BID", "QUERY", "STATUS", "LOG_TAIL", "SUBSCRIBE", "LOOKUP", "DEPOSIT"):
         assert not Authenticator.required({"type": t}), t

@@ -7,7 +7,7 @@ The `bidraft` command line and the client library behind it (a **user program**,
 | `cluster.py` | `Cluster`: `cluster.json` with node addresses, optional SSH-tunnel `local` addresses, name server, launchers, optional `key_file` (cluster key, relative to the file; `authenticator()` signs every request of `UserClient`, D35/S27) |
 | `srv.py` | Client-side load balancer (D35): `srv_order` (RFC 2782: lowest priority, then weighted random), `discover` (LOOKUP with the user's zone; falls back to `cluster.json` order if the name server is missing, silent for 1 s or lists nothing; known addresses, such as tunnels, are never replaced). CLI `--zone` |
 | `client.py` | `UserClient`: `write()` (retries with the same request id, follows `NOT_LEADER`; session ids `<user>.<random>#<seq>` with `acked`; ends `UNKNOWN` when the write may have reached the log without an answer, `UNAVAILABLE` when no node took it; D35), `read()`, `watch()` (ordered by `(index, seq)`, de-duplicated, reconnects). The CLI's `--req-id` resends a write with a given id |
-| `main.py` | commands `create`, `deposit`, `bid`, `auctions`, `auction`, `balance`, `watch`, `status`, `fault` |
+| `main.py` | commands `create`, `deposit`, `bid`, `auctions`, `auction`, `balance`, `watch`, `status`, `fault`, `add-voter`, `remove-voter` (membership, D35/S28: sent to the leader, following NOT_LEADER) |
 
 ```
 python -m bidraft.cli --cluster cluster.json create "old lamp" 10 120 --seller sam

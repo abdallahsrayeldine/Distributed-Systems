@@ -292,9 +292,16 @@ class MessageServer:
                 self.stats["handler_errors"] += 1
                 self._emit("handler_error", error=repr(exc), msg_type=msg["type"])
 
+        def close_unstarted(t: asyncio.Task[None]) -> None:
+            """A task cancelled before it ran never awaited the handler (ISSUE-431)."""
+            if t.cancelled() and inspect.iscoroutine(awaitable) \
+                    and inspect.getcoroutinestate(awaitable) == inspect.CORO_CREATED:
+                awaitable.close()
+
         task = asyncio.ensure_future(run())
         conn.tasks.add(task)
         task.add_done_callback(conn.tasks.discard)
+        task.add_done_callback(close_unstarted)
         slots = conn.slots
         if slots is not None:
             task.add_done_callback(lambda _t: slots.release())

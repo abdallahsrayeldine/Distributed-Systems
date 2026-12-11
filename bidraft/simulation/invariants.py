@@ -10,7 +10,9 @@ time replay deterministically. Checked properties:
   up to that index.
 * **Committed entries are never lost or changed**: every entry that any node has committed stays
   byte-identical on every node that holds that index, is never truncated, is present in the log
-  of every later leader (Leader Completeness) and is stored on a majority of voters.
+  of every later leader (Leader Completeness) and is stored on a majority of voters (of the
+  voter set in force at that index or of a later one, since a membership change, S28, can move
+  the counting to the new set before the entry is spread further).
 * **State-machine safety**: the same index is applied everywhere with the same entry, in order
   per node, and the state of a node equals the replay of the committed prefix.
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from bidraft.entries import LogEntry
+from bidraft.raft.node import CONFIG
 from bidraft.simulation.kv import KVState
 
 
@@ -133,16 +136,41 @@ class InvariantChecker:
         for i, a in enumerate(ids):
             for b in ids[i + 1:]:
                 self._log_matching(a, logs[a], b, logs[b])
+        committed_configs = [(0, list(self.voters))] + [
+            (i, list(e.data["voters"])) for i, e in sorted(self.committed.items())
+            if e.type == CONFIG]
+        log_configs = {n: [(e.index, list(e.data["voters"])) for e in lg if e.type == CONFIG]
+                       for n, lg in logs.items()}
         for idx, entry in self.committed.items():
-            holders = [v for v in self.voters if v in logs and len(logs[v]) >= idx
-                       and logs[v][idx - 1] == entry]
             conflicting = [n for n, lg in logs.items() if len(lg) >= idx and lg[idx - 1] != entry
                            and idx <= self._checked.get(n, 0)]
             if conflicting:
                 self.fail("committed-identical", f"{conflicting} hold another entry at {idx}")
-            if len(holders) < self.quorum and all(v in logs for v in self.voters):
+            options = self._voter_sets(idx, entry, logs, committed_configs, log_configs)
+            if not options:
+                continue
+            best: list[str] = []
+            for voters in options:
+                holders = [v for v in voters if len(logs[v]) >= idx and logs[v][idx - 1] == entry]
+                if len(holders) >= len(voters) // 2 + 1:
+                    break
+                best = holders
+            else:
                 self.fail("committed-never-lost",
-                          f"committed entry {idx} stored on only {holders} of {self.voters}")
+                          f"committed entry {idx} stored on only {best} (voter sets {options})")
+
+    @staticmethod
+    def _voter_sets(idx: int, entry: LogEntry, logs: dict[str, list[LogEntry]],
+                    committed_configs: list[tuple[int, list[str]]],
+                    log_configs: dict[str, list[tuple[int, list[str]]]]) -> list[list[str]]:
+        """Voter sets a leader may have counted ``entry`` (index ``idx``) with: the committed set
+        in force at ``idx``, and any later CONFIG in a log that holds ``entry`` (a leader counts
+        with its newest CONFIG, committed or not, S28). Only sets whose members all have logs."""
+        in_force = [v for at, v in committed_configs if at <= idx][-1]
+        later = [v for n, cfgs in log_configs.items()
+                 if len(logs[n]) >= idx and logs[n][idx - 1] == entry
+                 for at, v in cfgs if at > idx]
+        return [v for v in [in_force, *later] if all(m in logs for m in v)]
 
     def _log_matching(self, a: str, la: list[LogEntry], b: str, lb: list[LogEntry]) -> None:
         """If both logs have the same term at an index, everything before it must be equal."""

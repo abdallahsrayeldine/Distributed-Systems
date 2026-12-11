@@ -187,6 +187,19 @@ SPECS: list[MessageSpec] = [
         ("action",),
         _ex("FAULT", "dashboard", "dash-2", action="partition", targets=["n1"])),
     MessageSpec(
+        "ADD_VOTER", OPS, "operator (CLI)", "leader",
+        "Make a running learner (an edge that has caught up) a voter: one CONFIG entry, one "
+        "change at a time, only after the NOOP of the leader's term is committed. The answer "
+        "waits for the commit. Signed with the cluster key on a keyed cluster.",
+        ("node_id",),
+        _ex("ADD_VOTER", "ops", "ops-m1", node_id="e1"), added="D35"),
+    MessageSpec(
+        "REMOVE_VOTER", OPS, "operator (CLI)", "leader",
+        "Make a voter a learner (it keeps running and pulling); never the leader itself. Same "
+        "rules as ADD_VOTER.",
+        ("node_id",),
+        _ex("REMOVE_VOTER", "ops", "ops-m2", node_id="n3"), added="D35"),
+    MessageSpec(
         "LOG_TAIL", OPS, "dashboard", "any node",
         "The last `n` committed log entries. The maximum of a MAX_BID shows as \"hidden\" "
         "unless `show_secrets` is true (and, on a cluster with a key, the request is signed; "
