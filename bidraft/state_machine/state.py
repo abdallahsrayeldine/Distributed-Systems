@@ -83,7 +83,7 @@ class AuctionState:
         """
         self._expire_sessions(entry.ts)
         if entry.type == "NOOP":
-            return Result(ok=True, code=results.OK)
+            return self._apply_noop(entry)
         if self._is_foreign_reserved_id(entry):
             # Not stored: a stored answer under ``close:<aid>`` / ``settle:<aid>:<n>`` would be
             # returned to the leader's real CLOSE/SETTLE, which would then never run (ISSUE-101).
@@ -286,6 +286,24 @@ class AuctionState:
             },
             events=events,
         )
+
+    def _apply_noop(self, entry: LogEntry) -> Result:
+        """NOOP, the first entry of every new leader (Raft 5.4.2): failover extension (D35, S22).
+
+        Between the old leader's last entry and this one nobody could bid, so every open auction
+        that ends less than the anti-sniping window after this entry (or that is already past its
+        deadline because the old leader died before closing it) gets ``deadline = ts + window``
+        and an ``EXTENDED`` event with ``reason: failover``. It reads only the entry and the
+        state, so every replica extends the same auctions; deadlines never move backwards."""
+        horizon = entry.ts + ANTI_SNIPE_WINDOW_MS
+        events: list[dict[str, Any]] = []
+        for auction in self.auctions.values():
+            if auction.status == OPEN and auction.deadline < horizon:
+                auction.deadline = horizon
+                events.append(self._event(entry, "EXTENDED", auction_id=auction.id,
+                                          deadline=horizon, reason="failover"))
+        data = {"extended": [e["auction_id"] for e in events]} if events else {}
+        return Result(ok=True, code=results.OK, data=data, events=events)
 
     def _apply_close(self, entry: LogEntry) -> Result:
         """CLOSE (3.4): only when open and ``ts >= deadline``; fixes the candidate order."""

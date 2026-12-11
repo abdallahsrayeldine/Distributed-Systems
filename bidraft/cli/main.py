@@ -117,7 +117,9 @@ def fmt_event(msg: dict[str, Any]) -> str:
             "hidden" if ev.get("value") is None else ev.get("value"),
             ev.get("price"), ev.get("leader"))
     if kind == "EXTENDED":
-        return "%s %s new deadline %s" % (head, paint("EXTENDED", "yellow"), ev.get("deadline"))
+        why = " (failover)" if ev.get("reason") == "failover" else ""
+        return "%s %s new deadline %s%s" % (head, paint("EXTENDED", "yellow"), ev.get("deadline"),
+                                            why)
     if kind == "SETTLED":
         return "%s %s %s paid %s" % (head, paint("SETTLED", "blue"), ev.get("winner"),
                                      ev.get("price"))

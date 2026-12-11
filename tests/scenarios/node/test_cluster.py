@@ -2,7 +2,7 @@
 
 Covers: a full auction (create, deposit, proxy bids, close, settle), redirect from followers,
 idempotent resend, leader failover and restart catch-up, edge forwarding, STATUS/METRICS/LOG_TAIL,
-and the checker over the resulting data directories (invariants 1-6).
+and the checker over the resulting data directories (invariants 1-7).
 """
 from __future__ import annotations
 
@@ -310,5 +310,44 @@ def test_client_request_ids_reserved_for_the_leader_are_refused_before_the_log(
             assert leader.raft.last_index == before
         finally:
             await c.stop()
+
+    run(scenario())
+
+
+def test_leader_killed_just_before_a_deadline_gives_bidders_the_window_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D35/S22: the new leader's NOOP extends an auction that would end inside the window, so a
+    bid sent after the original deadline (while there was no leader) still counts."""
+    monkeypatch.setattr("bidraft.state_machine.state.ANTI_SNIPE_WINDOW_MS", 5000)
+
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            leader = await c.wait_leader()
+            aid = await create(c, duration_ms=6000)
+            deadline = leader.state.get_auction(aid)["deadline"]
+            alice, bob = c.client("alice"), c.client("bob")
+            for who in (alice, bob):
+                assert (await who.write("DEPOSIT", user=who.user_id, amount=100))["ok"]
+            assert (await alice.write("PLACE_BID", auction_id=aid, user="alice", amount=12))["ok"]
+            await c.wait_for(lambda: leader.now() > deadline - 1000, 10)   # inside the window
+            await c.stop_node(leader.cfg.id)
+            new = await c.wait_leader()
+            noop = next(new.raft.entry(i) for i in range(new.raft.last_index, 0, -1)
+                        if new.raft.entry(i).type == "NOOP")      # type: ignore[union-attr]
+            assert noop is not None and noop.term == new.raft.term
+            extended = new.state.get_auction(aid)["deadline"]
+            assert extended == noop.ts + 5000 > deadline
+            await c.wait_for(lambda: new.now() > deadline + 200, 10)   # original end has passed
+            late = await bob.write("PLACE_BID", auction_id=aid, user="bob", amount=20)
+            assert late["ok"], late
+            await c.wait_for(lambda: new.state.get_auction(aid)["status"] == "settled", 15)
+            assert new.state.get_auction(aid)["outcome"]["winner"] == "bob"
+            await c.restart(leader.cfg.id)
+            await c.wait_converged()
+        finally:
+            await c.stop()
+        verify(c)
 
     run(scenario())

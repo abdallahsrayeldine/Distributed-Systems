@@ -265,3 +265,14 @@ jumped the clock 5 s at once proved nothing new: the jump already trips the old 
 so the leader-side rule is now tested with gradual drift. The price is recorded as a test too:
 three clocks pairwise 2.5 s apart elect nobody. The D25 test runs with the bound off so it still
 tests what it names.
+
+## 2026-12-11: S22 failover extension
+`apply(NOOP)` now gives every open auction that ends within the anti-sniping window after the new
+leader's first entry (or is already overdue) the full window again, with `EXTENDED` events marked
+`reason: failover`. It is computed from the NOOP's `ts`, so every replica extends the same auctions.
+This replaces "the new leader first closes overdue auctions" (deviation V14). The checker gained
+invariant 7 (deadlines never move back; nothing open ends inside the window after a NOOP); writing
+its test showed that a deadline shortened by the first bid went unnoticed, because the checker first
+saw the auction at that bid, so it now records the deadline at creation. The checker reads the
+window from the state module at call time, because scenario tests shorten it. A real-cluster
+scenario kills the leader one second before the end: the bid sent after the original deadline wins.

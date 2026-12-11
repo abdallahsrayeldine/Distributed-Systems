@@ -46,7 +46,8 @@ Values marked *tunable* live in config, never in code.
 | Increment | 1 credit, *tunable* per auction | Dec. D11 |
 | Proxy bid price | one increment above the second-highest maximum, never above the winner's maximum | Plan 5.2 |
 | Anti-sniping | bid within the last 60 s resets remaining time to 60 s, unlimited | Plan 5.3 |
-| Closing | leader appends CLOSE when its clock passes the deadline; new leader first closes overdue auctions | Plan 5.3 |
+| Closing | leader appends CLOSE when its clock passes the deadline | Plan 5.3 |
+| Failover extension | a new leader's NOOP sets `deadline = NOOP.ts + 60 s` for every open auction ending before that (overdue ones included), event `EXTENDED` with `reason: failover`; replaces "new leader first closes overdue auctions" | D35, S22, V14 |
 | Log time | never goes backwards after failover | Plan 5.3 |
 | Money | no reservation; SETTLE after CLOSE; payment id makes it idempotent | Plan 2, 5.2 |
 | Fallback | winner cannot pay: next-highest bidder, paying their own highest standing price | Plan 5.2, Dec. D09 |
@@ -71,6 +72,7 @@ Values marked *tunable* live in config, never in code.
 4. The winner is charged exactly once.
 5. A bid confirmed to a user is never lost while a majority survives.
 6. A minority partition never commits anything.
+7. Deadlines never move backwards, and after a new leader's NOOP no open auction ends within the anti-sniping window (D35, S22).
 
 ## Observability
 Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every injected fault is logged.
