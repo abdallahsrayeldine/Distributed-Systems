@@ -450,3 +450,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/unit/launcher/test_kill_by_pidfile.py::test_a_recycled_pid_is_never_signalled (Linux only, as for ISSUE-006)
 - Status: wontfix (the launcher is not deployed on Windows; the guard test runs on Linux in CI)
 - Lesson: state the supported platform of a safety feature where it is defined.
+
+## ISSUE-427: two client processes of one user could send the same request id
+- Date found / by: 2026-12-11, design review after the presentation (reading `bidraft/cli/client.py`)
+- Symptom: none observed; by construction, a second CLI command of the same user started in the same millisecond, or a multiple of 10^7 ms (about 2 h 47 min) after the first, sent the same request id, got the first command's stored answer back and was never applied, with no error.
+- Root cause: ids were `user-(ms % 10^7)-seq` and every CLI command is a new process starting at seq 1; the replicated idempotency table is keyed by the id alone and never forgets.
+- Fix (commit): client sessions (D35): ids `<user>.<16 random hex>#<seq>`, answers kept per session with `acked` and a 24 h expiry in log time; a write that may have been applied without an answer now ends `UNKNOWN` and can be resent with `--req-id`.
+- Regression test: tests/regression/test_issue_427_request_ids_collide_for_one_user.py
+- Status: fixed
+- Lesson: an id that must be unique across processes needs a random part; time modulo a constant is not unique.

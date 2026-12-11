@@ -109,3 +109,59 @@ def test_watch_orders_and_deduplicates_by_index_and_seq():
 
         assert asyncio.run(asyncio.wait_for(go(), 5)) == [(1, 0), (2, 0), (2, 1), (3, 0)]
         assert node.requests[0]["auction_id"] == "a1" and node.requests[0]["since"] == 0
+
+
+# ---------------------------------------------------------------- sessions (D35, ISSUE-427)
+
+def _run_writes(node, writes, **client_kw):
+    async def go():
+        client = UserClient("alice", Cluster({"n": node.addr}), **client_kw)
+        try:
+            return [await client.write("DEPOSIT", user="alice", amount=1, **kw) for kw in writes]
+        finally:
+            await client.close()
+    return asyncio.run(go())
+
+
+def test_request_ids_are_session_ids_and_acked_follows_the_answers():
+    async def ok(msg, reply):
+        await reply(result(index=1))
+
+    with FakeNode(ok) as node:
+        _run_writes(node, [{}, {}])
+    first, second = node.requests
+    assert first["req_id"].startswith("alice.") and first["req_id"].endswith("#1")
+    assert second["req_id"].endswith("#2")
+    assert first["req_id"].rpartition("#")[0] == second["req_id"].rpartition("#")[0]
+    assert first["acked"] == 1 and second["acked"] == 2
+
+
+def test_written_but_unanswered_is_unknown_and_stays_waiting():
+    async def silent_once(msg, reply):
+        if msg["req_id"] != node.requests[0]["req_id"]:   # the first write is never answered
+            await reply(result(index=2))
+
+    with FakeNode(silent_once) as node:
+        unknown, later = _run_writes(node, [{"deadline_s": 0.5}, {}], request_timeout_s=0.3)
+    assert unknown["code"] == "UNKNOWN" and unknown["data"]["req_id"] == node.requests[0]["req_id"]
+    assert later["ok"]
+    assert node.requests[-1]["acked"] == 1          # still waiting for the first answer
+
+
+def test_commit_timeout_until_the_deadline_is_unknown():
+    async def timeout(msg, reply):
+        await reply(result(False, "TIMEOUT"))
+
+    with FakeNode(timeout) as node:
+        (reply,) = _run_writes(node, [{"deadline_s": 0.3}])
+    assert reply["code"] == "UNKNOWN"
+
+
+def test_a_resend_with_an_id_from_another_process_carries_no_acked():
+    async def ok(msg, reply):
+        await reply(result(index=1))
+
+    with FakeNode(ok) as node:
+        _run_writes(node, [{"req_id": "alice.0000000000000000#1"}])
+    assert node.requests[0]["req_id"] == "alice.0000000000000000#1"
+    assert "acked" not in node.requests[0]

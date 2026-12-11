@@ -50,6 +50,7 @@ Values marked *tunable* live in config, never in code.
 | Money | no reservation; SETTLE after CLOSE; payment id makes it idempotent | Plan 2, 5.2 |
 | Fallback | winner cannot pay: next-highest bidder, paying their own highest standing price | Plan 5.2, Dec. D09 |
 | Idempotency | unique request id, leader remembers the answer | Plan 5.2 |
+| Client sessions | request id `<user>.<16 random hex>#<seq>`; per-session answers in the replicated state; `acked` drops answers the client has; `STALE_REQUEST` for an older copy; sessions idle 24 h of log time are forgotten; client result `UNKNOWN` when a write may have reached the log unanswered (resend with `--req-id`), `UNAVAILABLE` when no node took it | D35, ISSUE-427 |
 | Demo auction length | 90-120 s (D11); the demo uses 75 s, see V13 | Dec. D11 |
 
 ## Live feed and scaling

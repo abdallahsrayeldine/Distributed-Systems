@@ -489,3 +489,32 @@ def test_two_clients_two_servers_exchange_in_both_directions():
             await s.stop()
 
     run(go())
+
+
+def test_timeout_without_a_connection_says_the_request_was_never_sent():
+    """D35: a client must tell "never sent" (safe to call UNAVAILABLE) from "sent, no answer"."""
+    from bidraft.transport import RequestNotSent
+
+    async def go() -> None:
+        client = client_for({"s": (LOCALHOST, 1)}, connect_timeout_s=0.2)
+        with pytest.raises(RequestNotSent):
+            await client.request("s", {"type": "ECHO", "req_id": "r-ns"}, 0.3)
+        await client.close()
+
+    run(go())
+
+
+def test_timeout_after_the_request_was_written_is_a_plain_timeout():
+    from bidraft.transport import RequestNotSent
+
+    async def go() -> None:
+        server = MessageServer(LOCALHOST, 0, Collector())     # records, never answers
+        await server.start()
+        client = client_for({"s": (LOCALHOST, server.bound_port)})
+        with pytest.raises(asyncio.TimeoutError) as info:
+            await client.request("s", {"type": "ECHO", "req_id": "r-silent"}, 0.5)
+        assert not isinstance(info.value, RequestNotSent)
+        await client.close()
+        await server.stop()
+
+    run(go())

@@ -5,7 +5,7 @@ The `bidraft` command line and the client library behind it (a **user program**,
 | File | Content |
 |---|---|
 | `cluster.py` | `Cluster`: `cluster.json` with node addresses, optional SSH-tunnel `local` addresses, name server, launchers |
-| `client.py` | `UserClient`: `write()` (retries with the same request id, follows `NOT_LEADER`), `read()`, `watch()` (ordered by `(index, seq)`, de-duplicated, reconnects) |
+| `client.py` | `UserClient`: `write()` (retries with the same request id, follows `NOT_LEADER`; session ids `<user>.<random>#<seq>` with `acked`; ends `UNKNOWN` when the write may have reached the log without an answer, `UNAVAILABLE` when no node took it; D35), `read()`, `watch()` (ordered by `(index, seq)`, de-duplicated, reconnects). The CLI's `--req-id` resends a write with a given id |
 | `main.py` | commands `create`, `deposit`, `bid`, `auctions`, `auction`, `balance`, `watch`, `status`, `fault` |
 
 ```

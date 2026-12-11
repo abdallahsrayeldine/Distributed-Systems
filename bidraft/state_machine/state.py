@@ -24,7 +24,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bidraft.entries import LogEntry
-from bidraft.state_machine import results, settle
+from bidraft.state_machine import results, sessions, settle
 from bidraft.state_machine.model import (
     ANTI_SNIPE_WINDOW_MS,
     CLOSED,
@@ -60,7 +60,8 @@ class AuctionState:
         self.balances: dict[str, int] = {}
         self.auctions: dict[str, Auction] = {}  # creation order == apply order
         self.next_auction: int = 1  # running counter for ids a1, a2, ...
-        self.requests: dict[str, Result] = {}  # req_id -> stored result (V09)
+        self.requests: dict[str, Result] = {}  # req_id -> stored result (V09), ids without '#'
+        self.sessions: dict[str, sessions.Session] = {}  # client -> session, least recent first
         self.payments: dict[str, Result] = {}  # payment_id -> stored SETTLE result (D15)
         self._handlers: dict[str, Callable[[LogEntry], Result]] = {
             "DEPOSIT": self._apply_deposit,
@@ -80,23 +81,66 @@ class AuctionState:
         applied returns the stored result with ``duplicate=True`` and no events. Unknown types
         (including the reserved ``EXTEND``) are rejected ``INVALID``.
         """
+        self._expire_sessions(entry.ts)
         if entry.type == "NOOP":
             return Result(ok=True, code=results.OK)
         if self._is_foreign_reserved_id(entry):
             # Not stored: a stored answer under ``close:<aid>`` / ``settle:<aid>:<n>`` would be
             # returned to the leader's real CLOSE/SETTLE, which would then never run (ISSUE-101).
             return reject(results.INVALID, reason="req_id is reserved for leader entries")
+        session_id = sessions.parse(entry.req_id)
+        if session_id is not None:
+            return self._apply_in_session(entry, *session_id)
         stored = self.requests.get(entry.req_id)
         if stored is not None:
             return stored.clone(duplicate=True, drop_events=True)
-        handler = self._handlers.get(entry.type)
-        if handler is None or not isinstance(entry.data, dict):
-            result = reject(results.INVALID, reason="unknown type or bad data")
-        else:
-            result = handler(entry)
+        result = self._run_handler(entry)
         if not self._is_retryable(result):
             self.requests[entry.req_id] = result.clone(duplicate=False)
         return result
+
+    def stored_result(self, req_id: str) -> Result | None:
+        """The remembered answer for ``req_id``, if any (used by the gateway before proposing)."""
+        session_id = sessions.parse(req_id)
+        if session_id is None:
+            return self.requests.get(req_id)
+        session = self.sessions.get(session_id[0])
+        return session.answers.get(session_id[1]) if session is not None else None
+
+    def _run_handler(self, entry: LogEntry) -> Result:
+        """Dispatch an entry to its type's handler."""
+        handler = self._handlers.get(entry.type)
+        if handler is None or not isinstance(entry.data, dict):
+            return reject(results.INVALID, reason="unknown type or bad data")
+        return handler(entry)
+
+    def _apply_in_session(self, entry: LogEntry, client: str, seq: int) -> Result:
+        """Apply an entry whose req_id is ``<client>#<seq>`` (see `sessions`)."""
+        session = self.sessions.pop(client, None) or sessions.Session()
+        self.sessions[client] = session          # most recently used goes last
+        session.last_ts = entry.ts
+        if seq < session.low:
+            return reject(results.STALE_REQUEST, low=session.low)
+        stored = session.answers.get(seq)
+        if stored is not None:
+            result = stored.clone(duplicate=True, drop_events=True)
+        else:
+            result = self._run_handler(entry)
+            if not self._is_retryable(result):
+                session.answers[seq] = result.clone(duplicate=False)
+        acked = entry.data.get("acked") if isinstance(entry.data, dict) else None
+        session.acknowledge(acked, seq)
+        return result
+
+    def _expire_sessions(self, now_ts: int) -> None:
+        """Forget sessions idle for ``SESSION_TTL_MS`` of log time. The dict is ordered by last
+        use and ``ts`` never decreases (D25), so the expired ones are at the front."""
+        limit = now_ts - sessions.SESSION_TTL_MS
+        while self.sessions:
+            oldest = next(iter(self.sessions))
+            if self.sessions[oldest].last_ts >= limit:
+                return
+            del self.sessions[oldest]
 
     @staticmethod
     def _is_foreign_reserved_id(entry: LogEntry) -> bool:
@@ -386,13 +430,16 @@ class AuctionState:
         Every dict is rebuilt with sorted keys, so the text of ``json.dumps`` is the same for two
         states with the same content however their dicts were filled; ``digest`` also sorts keys.
         """
-        return _sorted_keys({
+        dump: dict[str, Any] = {
             "balances": self.balances,
             "auctions": {aid: a.to_dict() for aid, a in self.auctions.items()},
             "next_auction": self.next_auction,
             "requests": {rid: r.to_dict() for rid, r in self.requests.items()},
             "payments": {pid: r.to_dict() for pid, r in self.payments.items()},
-        })
+        }
+        if self.sessions:   # absent when empty, so a state without sessions dumps as before
+            dump["sessions"] = {c: s.to_dict() for c, s in self.sessions.items()}
+        return _sorted_keys(dump)
 
     def digest(self) -> str:
         """SHA-256 hex of the canonical JSON of ``to_dict()`` (sorted keys, no whitespace)."""

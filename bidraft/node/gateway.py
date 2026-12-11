@@ -3,11 +3,11 @@
 Role (CONTRACTS 8): CREATE_AUCTION, DEPOSIT and PLACE_BID arrive at any node.
 * A voter that is not the leader answers `NOT_LEADER` and names the leader.
 * An edge node forwards the request to the leader and relays the answer.
-* The leader first checks the replicated idempotency table (a resend of an already-applied
-  request id gets the stored answer and appends nothing), then proposes an entry and replies when
-  that log index has been applied, with the state machine's result and the log index. If
-  leadership is lost first it answers `NOT_LEADER`; after `timeout_s` it answers `TIMEOUT`, and
-  the client resends the same request id, which is safe.
+* The leader first checks the replicated idempotency table or the client's session (a resend of
+  an already-applied request id gets the stored answer and appends nothing), then proposes an
+  entry and replies when that log index has been applied, with the state machine's result and
+  the log index. If leadership is lost first it answers `NOT_LEADER`; after `timeout_s` it
+  answers `TIMEOUT`, and the client resends the same request id, which is safe.
 
 Flow: `Node` handler -> `Gateway.handle_write` -> `RaftNode.propose` ... commit ... `on_applied`
 resolves the waiting request. The class has no sockets: forwarding is an injected coroutine.
@@ -29,7 +29,19 @@ Forward = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 def to_entry(msg: dict[str, Any], default_increment: int) -> tuple[str, dict[str, Any]]:
-    """Map a client message to `(entry type, entry data)` (CONTRACTS section 2)."""
+    """Map a client message to `(entry type, entry data)` (CONTRACTS section 2).
+
+    A session write's `acked` (lowest sequence number the client still waits for, D35) is copied
+    into the entry so every replica drops the same acknowledged answers."""
+    etype, data = _entry_fields(msg, default_increment)
+    acked = msg.get("acked")
+    if isinstance(acked, int) and not isinstance(acked, bool):
+        data["acked"] = acked
+    return etype, data
+
+
+def _entry_fields(msg: dict[str, Any], default_increment: int) -> tuple[str, dict[str, Any]]:
+    """Entry type and the request's own fields."""
     kind = msg["type"]
     if kind == "DEPOSIT":
         return "DEPOSIT", {"user": msg.get("user"), "amount": msg.get("amount")}
@@ -160,7 +172,7 @@ class Gateway:
             return self.not_leader(rid, raft.leader_id)
         if not self.ready():
             return self.not_leader(rid)
-        stored = self.state.requests.get(rid)
+        stored = self.state.stored_result(rid)
         if stored is not None:
             self.stats["replayed"] += 1
             return self._result(rid, stored.clone(duplicate=True, drop_events=True),
@@ -173,7 +185,7 @@ class Gateway:
                 return self.not_leader(rid, raft.leader_id)
             self.stats["proposed"] += 1
             self._inflight[rid] = index
-            stored = self.state.requests.get(rid)
+            stored = self.state.stored_result(rid)
             if stored is not None:   # single-voter cluster: committed and applied synchronously
                 self._inflight.pop(rid, None)
                 return self._result(rid, stored, index)

@@ -242,3 +242,15 @@ rules and security). The user chose to resolve the 18 distributed ones: simplifi
 everything inside one Raft group, design only for several groups and regions (D34-D36). The plan,
 its slices S20-S30 and the experiments are in `docs/IMPROVEMENT_PLAN.md`. Found during the review
 and fixed first in S20: CLI request ids can collide for one user (ISSUE-427).
+
+## 2026-12-11: S20 client sessions (ISSUE-427)
+Red first: two `UserClient`s of one user created in the same millisecond, or 10 000 s apart, made
+the same first request id. Fixed with client sessions after the Raft thesis (6.3), kept simple:
+ids `<user>.<random>#<seq>`, answers per session in the replicated state, `acked` drops what the
+client already has, sessions forgotten after 24 h of log time, an older copy refused
+`STALE_REQUEST`. No registration step: an unknown session is a new one (the plan's
+`SESSION_EXPIRED` was dropped as unnecessary; recorded in the plan). The client now says `UNKNOWN`
+when a write may have reached the log without an answer and `UNAVAILABLE` only when no node took it;
+the transport tells the two apart with `RequestNotSent`. The CLI resends with `--req-id`. Old logs
+and the leader's `close:`/`settle:` ids use the plain table unchanged, and a state without sessions
+has the same digest as before.

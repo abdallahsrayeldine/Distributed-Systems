@@ -70,3 +70,29 @@ def test_reads(capsys):
         assert cli(node, "status") == 0
     out = capsys.readouterr().out
     assert "a1" in out and "bob: 42" in out and "LEADER" in out
+
+
+def test_req_id_option_resends_with_that_id_and_unknown_tells_how(capsys):
+    """D35: an UNKNOWN write names its id, and --req-id resends exactly that id."""
+    async def silent(msg, reply):
+        if msg["req_id"] == "alice.0000000000000000#1":
+            await reply(result(index=5))
+
+    with FakeNode(silent) as node:
+        assert cli(node, "--user", "alice", "--req-id", "alice.0000000000000000#1",
+                   "deposit", "5") == 0
+        assert node.requests[-1]["req_id"] == "alice.0000000000000000#1"
+    assert "OK" in capsys.readouterr().out
+
+
+def test_unknown_outcome_prints_the_request_id_to_resend(monkeypatch, capsys):
+    from bidraft.cli import client as client_mod
+
+    async def fake_write(self, type_, deadline_s=15.0, req_id=None, **fields):
+        return {"type": "RESULT", "ok": False, "code": "UNKNOWN", "req_id": "x#3",
+                "data": {"error": "n1: TimeoutError", "req_id": "x#3"}}
+
+    monkeypatch.setattr(client_mod.UserClient, "write", fake_write)
+    assert main(["--node", "127.0.0.1:1", "deposit", "5"]) == 1
+    out = capsys.readouterr().out
+    assert "UNKNOWN" in out and "--req-id x#3" in out
