@@ -72,6 +72,18 @@ already in it, `apply` changes nothing and returns the stored result with `dupli
 leader's internal entries use deterministic ids (`close:<aid>`, `settle:<aid>:<attempt>`), so a
 retried CLOSE or SETTLE is also harmless. `NOOP` is exempt.
 
+**Client sessions (D35, ISSUE-427).** Clients use request ids `<client>#<seq>`: `client` is the user
+name plus 16 random hex digits chosen once per client process, `seq` counts its writes from 1. These
+ids are kept in `state.sessions[client]` = `{low, last_ts, answers: {seq: Result}}`, not in
+`state.requests`. A write may carry `acked` (copied by the gateway into `data.acked`): the lowest
+sequence number the client still waits for. Answers below it are dropped and `low` rises to it
+(never past the entry's own `seq`); an entry whose `seq < low` is refused `STALE_REQUEST`, not applied
+and not stored. Every entry first forgets the sessions whose `last_ts` is more than 24 h of log time
+before its `ts` (`SESSION_TTL_MS`). A resend arriving after its session was forgotten would be applied
+again; clients give up after their deadline (15 s by default). Ids without `#` keep the plain table.
+On the client side a write that may have reached a log without an answer ends with code `UNKNOWN`
+(data has `req_id`, resend it with that id); `UNAVAILABLE` means no node took the request.
+
 ### 3.2 Bids
 Error codes: `AUCTION_NOT_FOUND`, `AUCTION_CLOSED` (status not open, or `entry.ts >= deadline`),
 `BID_TOO_LOW` (data has `price` = current price and `min_bid`), `NOT_HIGHER` (leader re-bids a max

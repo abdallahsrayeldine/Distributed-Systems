@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--confirmed-file", type=Path,
                    help="append {req_id,index} of every confirmed write (input for the checker)")
     p.add_argument("--json", action="store_true", help="print raw JSON replies")
+    p.add_argument("--req-id", help="resend a write with this request id (printed when an earlier "
+                                    "write ended UNKNOWN); applied at most once")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("create", help="create an auction")
@@ -137,6 +139,10 @@ def show_result(args: argparse.Namespace, reply: dict[str, Any]) -> int:
     elif reply.get("ok"):
         print(paint("OK", "green"), json.dumps(reply.get("data", {})),
               paint("(log index %s)" % reply.get("index"), "dim") if reply.get("index") else "")
+    elif reply.get("code") == "UNKNOWN":
+        rid = reply.get("data", {}).get("req_id")
+        print(paint("UNKNOWN", "yellow"), "the write may or may not have been applied; resend it "
+              "with --req-id %s (it is applied at most once)" % rid)
     else:
         print(paint("REJECTED %s" % reply.get("code"), "red"), json.dumps(reply.get("data", {})))
     record_confirmed(args, reply)
@@ -155,9 +161,11 @@ async def run(args: argparse.Namespace) -> int:
                                       "duration_ms": int(args.duration_s * 1000)}
             if args.increment:
                 fields["increment"] = args.increment
-            return show_result(args, await client.write("CREATE_AUCTION", **fields))
+            return show_result(args, await client.write("CREATE_AUCTION", req_id=args.req_id,
+                                                        **fields))
         if args.cmd == "deposit":
-            return show_result(args, await client.write("DEPOSIT", user=args.user,
+            return show_result(args, await client.write("DEPOSIT", req_id=args.req_id,
+                                                        user=args.user,
                                                         amount=args.amount))
         if args.cmd == "bid":
             if (args.amount is None) == (args.maximum is None):
@@ -165,7 +173,8 @@ async def run(args: argparse.Namespace) -> int:
                 return 2
             bid = {"max": args.maximum} if args.maximum is not None else {"amount": args.amount}
             return show_result(args, await client.write(
-                "PLACE_BID", auction_id=args.auction_id, user=args.user, **bid))
+                "PLACE_BID", req_id=args.req_id, auction_id=args.auction_id, user=args.user,
+                **bid))
         if args.cmd == "auctions":
             reply = await client.read("QUERY", node=args.entry, what="auctions")
             if args.json:

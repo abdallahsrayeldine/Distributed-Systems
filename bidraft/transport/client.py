@@ -40,6 +40,12 @@ Resolver = Callable[[str], tuple[str, int] | None]
 Logger = Callable[..., None]
 
 
+class RequestNotSent(asyncio.TimeoutError):
+    """`request()` timed out before the request was ever written to a connection (no connection,
+    or the fault layer dropped it), so the destination certainly never received it. A subclass of
+    asyncio.TimeoutError, so callers that only care about "no reply" need no change."""
+
+
 @dataclass
 class _Item:
     """One queued message: encoded bytes, earliest send time (loop clock) and request id."""
@@ -139,8 +145,9 @@ class PeerClient:
 
         A `req_id` is generated when missing. Raises asyncio.TimeoutError if no reply arrives
         within `timeout_s` (also when the request or reply was dropped by the fault layer or
-        lost), ConnectionError if the connection broke after the request was written (so the
-        caller may retry with the same `req_id`, which the state machine deduplicates) or the
+        lost; its subclass `RequestNotSent` when the request was never written at all),
+        ConnectionError if the connection broke after the request was written (so the caller may
+        retry with the same `req_id`, which the state machine deduplicates) or the
         queue overflowed or the client is closed, and ValueError for an oversize message or a
         `req_id` that is already in flight.
         """
@@ -158,6 +165,11 @@ class PeerClient:
         try:
             self._enqueue(dst, out, rid)
             return await asyncio.wait_for(fut, timeout_s)
+        except asyncio.TimeoutError:
+            peer = self._peers.get(dst)
+            if peer is None or rid not in peer.inflight:
+                raise RequestNotSent(f"request {rid!r} was never written to {dst}") from None
+            raise
         finally:
             self._pending.pop(rid, None)
             peer = self._peers.get(dst)

@@ -4,16 +4,25 @@ Role: used by the CLI, the load generator and the dashboard backend. A write is 
 **same request id** until it is answered or the deadline passes, so a resend after a timeout or a
 crash never counts twice (plan Section 5.2, state-machine idempotency V09). `NOT_LEADER` replies
 are followed to the named leader; unreachable nodes are skipped.
+
+Request ids are session ids `<user>.<random>#<seq>` (D35, ISSUE-427): the random part is chosen
+once per client, so two processes of one user never share an id. Each write carries `acked`, the
+lowest sequence number this client still waits for, so the replicated state can drop answers the
+client already has. A write that may have reached the log without an answer ends with `UNKNOWN`
+(resend it with the same id); `UNAVAILABLE` means no node ever took it.
 """
 import asyncio
 import itertools
 import json
+import secrets
 import time
 from collections.abc import AsyncIterator
 from typing import Any
 
 from bidraft.cli.cluster import Cluster
-from bidraft.transport.client import PeerClient
+from bidraft.state_machine.sessions import make_id
+from bidraft.state_machine.sessions import parse as parse_session_id
+from bidraft.transport.client import PeerClient, RequestNotSent
 
 WRITE_TYPES = ("CREATE_AUCTION", "DEPOSIT", "PLACE_BID")
 
@@ -29,13 +38,19 @@ class UserClient:
         self.entry_nodes = entry_nodes or cluster.node_ids()
         self._timeout = request_timeout_s
         self._seq = itertools.count(1)
-        self._prefix = "%s-%d" % (user_id, int(time.time() * 1000) % 10_000_000)
+        self.session = "%s.%s" % (user_id, secrets.token_hex(8))
+        self._waiting: set[int] = set()   # our sequence numbers still without a final answer
         self.last_node: str | None = None
         self._client = PeerClient(cluster.resolve, user_id)
 
     def new_req_id(self) -> str:
-        """A request id unique to this client instance and process start."""
-        return "%s-%d" % (self._prefix, next(self._seq))
+        """The next session request id of this client (unique across processes)."""
+        return make_id(self.session, next(self._seq))
+
+    def _own_seq(self, req_id: str) -> int | None:
+        """Sequence number of `req_id` if it belongs to this client's session."""
+        parsed = parse_session_id(req_id)
+        return parsed[1] if parsed is not None and parsed[0] == self.session else None
 
     async def close(self) -> None:
         """Close connections."""
@@ -49,12 +64,17 @@ class UserClient:
         On exhaustion returns `{"ok": False, "code": "UNAVAILABLE", ...}`.
         """
         rid = req_id or self.new_req_id()
+        seq = self._own_seq(rid)
         msg = {"type": type_, "from": self.user_id, "req_id": rid, **fields}
+        if seq is not None:
+            self._waiting.add(seq)
+            msg["acked"] = min(self._waiting)
         order = list(self.entry_nodes)
         end = time.monotonic() + deadline_s
         leader_hint: str | None = None
         attempt = 0
         last_error = "no node reachable"
+        maybe_sent = False      # True once a node may have put the request in its log
         while time.monotonic() < end:
             target = leader_hint or order[attempt % len(order)]
             attempt += 1
@@ -64,8 +84,13 @@ class UserClient:
             try:
                 reply = await self._client.request(
                     target, dict(msg), min(self._timeout, max(0.1, end - time.monotonic())))
+            except (ConnectionRefusedError, RequestNotSent) as exc:
+                last_error = "%s: %s" % (target, type(exc).__name__)   # never reached the node
+                await asyncio.sleep(0.1)
+                continue
             except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:
                 last_error = "%s: %s" % (target, type(exc).__name__)
+                maybe_sent = True
                 await asyncio.sleep(0.1)
                 continue
             if reply.get("type") == "NOT_LEADER":
@@ -79,11 +104,17 @@ class UserClient:
                 continue
             if reply.get("code") == "TIMEOUT":
                 last_error = "%s: commit timeout" % target
+                maybe_sent = True
                 continue
             self.last_node = target
+            if seq is not None:
+                self._waiting.discard(seq)
             return reply
-        return {"type": "RESULT", "ok": False, "code": "UNAVAILABLE", "req_id": rid,
-                "data": {"error": last_error}}
+        if not maybe_sent and seq is not None:
+            self._waiting.discard(seq)          # no node took it: nothing left to wait for
+        code = "UNKNOWN" if maybe_sent else "UNAVAILABLE"
+        return {"type": "RESULT", "ok": False, "code": code, "req_id": rid,
+                "data": {"error": last_error, "req_id": rid}}
 
     async def read(self, type_: str, node: str | None = None, **fields: Any) -> dict[str, Any]:
         """Send a read-only request (QUERY, STATUS, LOG_TAIL, METRICS); falls back across nodes."""

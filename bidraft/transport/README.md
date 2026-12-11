@@ -22,8 +22,10 @@ Newline-delimited JSON over TCP with asyncio (plan Section 5.5, slice S1; contra
   queues. One persistent connection and one sender task per destination; reconnect with
   exponential backoff (50 ms doubling, capped at 1 s). The queue holds `queue_size` messages
   (default 1024); when full the *oldest* is dropped and `stats["dropped_overflow"]` counts it.
-  `request(dst, msg, timeout_s)` raises `asyncio.TimeoutError` on timeout and `ConnectionError`
-  if the connection broke while the request was in flight (retry with the same `req_id`).
+  `request(dst, msg, timeout_s)` raises `asyncio.TimeoutError` on timeout (its subclass
+  `RequestNotSent` when the request was never written to a connection, so the destination
+  certainly never saw it; D35) and `ConnectionError` if the connection broke while the request
+  was in flight (retry with the same `req_id`).
   An unexpected exception inside a sender task is logged (`sender_error`, counted in
   `stats["sender_errors"]`) and the task backs off and continues; it never stays dead.
 - **Faults**: `PeerClient` calls `faults.on_send` (drop or delay) before queueing and

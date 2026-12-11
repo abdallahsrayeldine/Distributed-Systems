@@ -29,6 +29,12 @@ dict with `type`, `index` (log index) and `ts` (entry time) plus the fields list
   Rejections are stored too, except `TOO_EARLY`, `NOT_CLOSED` and a `STALE_ATTEMPT` for an attempt still ahead (`data.ahead=true`), which are state dependent: the
   leader retries CLOSE with the same id `close:<aid>` after an extension, so storing the first
   rejection would block the auction from ever closing.
+* Client sessions (D35, ISSUE-427, `sessions.py`): a `req_id` of the form `<client>#<seq>` is kept
+  per client session instead of in the plain table. An entry's `data.acked` (lowest sequence
+  number the client still waits for) drops older answers; a later entry below that number is
+  refused `STALE_REQUEST` and not applied. Sessions idle for 24 h of log time are forgotten (from
+  `entry.ts`, so every replica forgets the same ones). `to_dict()` lists `sessions` only when there
+  are any, so a state without sessions has the same digest as before.
 * Reserved ids: a `req_id` starting `close:` is accepted only on a `CLOSE` entry and one starting
   `settle:` only on a `SETTLE` entry; on any other type the entry is rejected `INVALID` and **not
   stored** (ISSUE-101). Otherwise a client reusing `close:a1` would make the leader's real CLOSE a

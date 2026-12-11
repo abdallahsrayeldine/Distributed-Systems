@@ -121,6 +121,33 @@ def test_resent_request_id_is_applied_once(tmp_path: Path) -> None:
     run(scenario())
 
 
+def test_session_resend_is_applied_once_and_acked_answers_are_dropped_everywhere(
+        tmp_path: Path) -> None:
+    """D35: a resend of a session id gets the stored answer; `acked` reaches every replica."""
+    async def scenario() -> None:
+        c = LocalCluster(tmp_path)
+        await c.start()
+        try:
+            await c.wait_leader()
+            client = c.client("alice")
+            rid = client.new_req_id()
+            first = await client.write("DEPOSIT", req_id=rid, user="alice", amount=7)
+            again = await client.write("DEPOSIT", req_id=rid, user="alice", amount=7)
+            assert first["ok"] and again.get("duplicate") is True
+            assert first["index"] == again["index"]
+            assert (await client.write("DEPOSIT", user="alice", amount=1))["ok"]   # acks rid
+            await c.wait_converged()
+            for n in c.nodes.values():
+                assert n.state.balance("alice") == 8
+                assert n.state.stored_result(rid) is None        # dropped after the ack
+                assert n.state.sessions[client.session].low == 2
+        finally:
+            await c.stop()
+        verify(c)
+
+    run(scenario())
+
+
 def test_leader_failover_then_restart_catches_up(tmp_path: Path) -> None:
     async def scenario() -> None:
         c = LocalCluster(tmp_path)

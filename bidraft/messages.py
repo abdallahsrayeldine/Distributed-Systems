@@ -92,27 +92,33 @@ SPECS: list[MessageSpec] = [
         _ex("CREATE_AUCTION", "seller1", "seller1-1", seller="seller1", item="old lamp",
             start_price=10, duration_ms=120000, increment=1)),
     MessageSpec(
-        "DEPOSIT", CLIENT, "user", "gateway or edge node", "Add credits to a balance.",
+        "DEPOSIT", CLIENT, "user", "gateway or edge node",
+        "Add credits to a balance. Like every write it may carry `acked` (client sessions, D35).",
         ("user", "amount"),
-        _ex("DEPOSIT", "alice", "alice-2", user="alice", amount=100)),
+        _ex("DEPOSIT", "alice", "alice.9f2c6a1be0d47e35#2", user="alice", amount=100,
+            acked=2)),
     MessageSpec(
         "PLACE_BID", CLIENT, "user", "gateway or edge node",
-        "Bid a fixed `amount` or give a `max` for automatic bidding (exactly one of the two).",
+        "Bid a fixed `amount` or give a `max` for automatic bidding (exactly one of the two). "
+        "A write's `req_id` is `<client>#<seq>` and its optional `acked` is the lowest sequence "
+        "number the client still waits for (D35).",
         ("auction_id", "user"),
-        _ex("PLACE_BID", "alice", "alice-3", auction_id="a1", user="alice", max=40)),
+        _ex("PLACE_BID", "alice", "alice.9f2c6a1be0d47e35#3", auction_id="a1", user="alice",
+            max=40, acked=3)),
     MessageSpec(
         "RESULT", CLIENT, "any node", "requester",
         "Generic answer: `ok`, `code` (OK or an error code), `data` and, for log entries, "
         "the `index`.",
         ("ok", "code", "data"),
-        _ex("RESULT", "n1", "n1-50", reply_to="alice-3", ok=True, code="OK", index=8,
+        _ex("RESULT", "n1", "n1-50", reply_to="alice.9f2c6a1be0d47e35#3", ok=True, code="OK",
+            index=8,
             data={"auction_id": "a1", "price": 16, "leader": "alice", "leading": True,
                   "deadline": 1764684120000, "extended": False})),
     MessageSpec(
         "NOT_LEADER", CLIENT, "follower or edge node", "requester",
         "A write reached a node that is not the leader; `leader` says where to go (or null).",
         ("leader",),
-        _ex("NOT_LEADER", "n2", "n2-60", reply_to="alice-3",
+        _ex("NOT_LEADER", "n2", "n2-60", reply_to="alice.9f2c6a1be0d47e35#3",
             leader={"id": "n1", "host": "128.214.11.91", "port": 47001})),
     MessageSpec(
         "QUERY", CLIENT, "user or dashboard", "any node",

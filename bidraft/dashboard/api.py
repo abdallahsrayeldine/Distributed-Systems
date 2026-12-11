@@ -108,7 +108,7 @@ class Api:
         except ValueError as exc:
             raise HttpError(400, "BAD_REQUEST", str(exc)) from exc
         result = await self.backend.write(user, kind, fields, req_id)
-        return Response.json(result, 503 if result["code"] == "UNAVAILABLE" else 200)
+        return Response.json(result, 503 if result["code"] in ("UNAVAILABLE", "UNKNOWN") else 200)
 
     async def log_tail(self, request: Request) -> Response:
         """Recent committed entries of one node."""

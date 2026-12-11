@@ -27,6 +27,9 @@ TOO_EARLY = "TOO_EARLY"
 STALE_ATTEMPT = "STALE_ATTEMPT"
 # Added by this implementation (see README): SETTLE before the auction was closed.
 NOT_CLOSED = "NOT_CLOSED"
+# Client sessions (D35): the client already acknowledged this request's answer, so the entry can
+# only be an old copy of a retry; it is not applied.
+STALE_REQUEST = "STALE_REQUEST"
 
 #: Rejections that depend on state which can still change, so they are NOT remembered in the
 #: idempotency table (``AuctionState`` also exempts a SETTLE for an attempt that is still

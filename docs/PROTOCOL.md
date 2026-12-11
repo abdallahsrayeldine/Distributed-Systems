@@ -160,31 +160,33 @@ Required fields: `seller`, `item`, `start_price`, `duration_ms`.
 ```
 
 ### DEPOSIT
-Add credits to a balance. From **user** to **gateway or edge node**.
+Add credits to a balance. Like every write it may carry `acked` (client sessions, D35). From **user** to **gateway or edge node**.
 Required fields: `user`, `amount`.
 
 ```json
 {
   "type": "DEPOSIT",
   "from": "alice",
-  "req_id": "alice-2",
+  "req_id": "alice.9f2c6a1be0d47e35#2",
   "user": "alice",
-  "amount": 100
+  "amount": 100,
+  "acked": 2
 }
 ```
 
 ### PLACE_BID
-Bid a fixed `amount` or give a `max` for automatic bidding (exactly one of the two). From **user** to **gateway or edge node**.
+Bid a fixed `amount` or give a `max` for automatic bidding (exactly one of the two). A write's `req_id` is `<client>#<seq>` and its optional `acked` is the lowest sequence number the client still waits for (D35). From **user** to **gateway or edge node**.
 Required fields: `auction_id`, `user`.
 
 ```json
 {
   "type": "PLACE_BID",
   "from": "alice",
-  "req_id": "alice-3",
+  "req_id": "alice.9f2c6a1be0d47e35#3",
   "auction_id": "a1",
   "user": "alice",
-  "max": 40
+  "max": 40,
+  "acked": 3
 }
 ```
 
@@ -197,7 +199,7 @@ Required fields: `ok`, `code`, `data`.
   "type": "RESULT",
   "from": "n1",
   "req_id": "n1-50",
-  "reply_to": "alice-3",
+  "reply_to": "alice.9f2c6a1be0d47e35#3",
   "ok": true,
   "code": "OK",
   "index": 8,
@@ -221,7 +223,7 @@ Required fields: `leader`.
   "type": "NOT_LEADER",
   "from": "n2",
   "req_id": "n2-60",
-  "reply_to": "alice-3",
+  "reply_to": "alice.9f2c6a1be0d47e35#3",
   "leader": {
     "id": "n1",
     "host": "128.214.11.91",
