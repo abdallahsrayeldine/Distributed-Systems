@@ -80,3 +80,27 @@ def test_config_validation() -> None:
     with pytest.raises(ValueError, match="unknown"):
         AutoscaleConfig.from_dict({"hgih": 3})
     assert not AutoscaleConfig.from_dict({}).enabled
+
+
+# ------------------------------------------------- edge loads when edges pull (D35, S26)
+def test_an_edge_with_unknown_load_is_never_taken_for_idle(monkeypatch) -> None:
+    import types
+
+    from bidraft.node import Node, NodeConfig
+    from bidraft.node import node as node_module
+    from bidraft.raft.node import RaftConfig
+
+    n = Node(NodeConfig(id="n1", peers={"n1": {"host": "127.0.0.1", "port": 1}}))
+    n.raft = types.SimpleNamespace(config=RaftConfig(push_to_learners=False),  # type: ignore
+                                   peer_load={"e1": 0.0})
+    assert n._edge_load("e1") == float("inf")          # nobody has heard about e1
+    n.ns_loads["e1"] = 4.0
+    assert n._edge_load("e1") == 4.0                   # from the name-server record
+    n._fetch_loads["e1"] = (9.0, node_module.time.monotonic())
+    assert n._edge_load("e1") == 9.0                   # e1 fetches from us: fresher
+    n._fetch_loads["e1"] = (9.0, node_module.time.monotonic() - 60)
+    assert n._edge_load("e1") == 4.0                   # too old: back to the record
+    scaler = Autoscaler(AutoscaleConfig(enabled=True, high=10, low=1, sustain_s=0,
+                                        cooldown_s=0))
+    for t in (0, 1000, 2000):
+        assert scaler.decide({"n1": 0.0}, {"e1": float("inf")}, t) is None   # never stopped

@@ -123,4 +123,4 @@ class Registry:
         priority = 0 if not client_zone or entry.zone == client_zone else 1
         return {"node_id": entry.node_id, "role": entry.role, "host": entry.host,
                 "port": entry.port, "priority": priority, "weight": weight_for(entry.load),
-                "ttl_s": entry.ttl_s, "zone": entry.zone}
+                "ttl_s": entry.ttl_s, "zone": entry.zone, "load": entry.load}

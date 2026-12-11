@@ -64,6 +64,10 @@ class RaftConfig:
     #: more than this, and a leader steps down when it cannot count a majority of voters within
     #: it. 0 switches the bound off.
     max_clock_skew_ms: int = 1000
+    #: Edges pull (D35, S26): False = the leader no longer sends APPEND_ENTRIES to learners;
+    #: they fetch committed entries from a voter (`committed_entries`, `install_committed`).
+    #: The Raft core keeps push as its default; the node process turns it off.
+    push_to_learners: bool = True
 
 
 _STAT_KEYS = (
@@ -73,7 +77,7 @@ _STAT_KEYS = (
     "group_commits",
     "appends_sent", "appends_received",
     "appends_rejected", "entries_appended", "entries_truncated", "entries_applied",
-    "commit_advances",
+    "commit_advances", "entries_installed",
 )
 
 
@@ -188,7 +192,7 @@ class RaftNode:
         """
         peers: dict[str, dict[str, Any]] = {}
         if self.role is Role.LEADER:
-            for p in self._peers():
+            for p in self._push_peers():   # learners that pull are not replicated to (S26)
                 heard = self._last_heard.get(p)
                 peers[p] = {
                     "match_index": self._match_index.get(p, 0),
@@ -243,7 +247,7 @@ class RaftNode:
         if self.role is Role.LEADER:
             self._check_quorum(now_ms)
             if self.role is Role.LEADER:
-                for p in self._peers():
+                for p in self._push_peers():
                     if now_ms - self._last_sent.get(p, -(10**18)) >= self.config.heartbeat_ms:
                         self._send_append(p, now_ms)
             return
@@ -306,7 +310,7 @@ class RaftNode:
         self.stats["entries_appended"] += len(entries)
         self.stats["group_commits"] += 1
         self._advance_commit(now_ms)  # single-voter cluster commits immediately
-        for p in self._peers():
+        for p in self._push_peers():
             self._send_append(p, now_ms)
         return [e.index for e in entries]
 
@@ -324,7 +328,7 @@ class RaftNode:
             return None
         self._now = now_ms
         round_id = self._seq + 1
-        for p in self._peers():
+        for p in self._push_peers():
             self._send_append(p, now_ms)
         return round_id
 
@@ -337,6 +341,62 @@ class RaftNode:
             return False
         acks = 1 + sum(1 for p in self._voter_peers() if self._acked_seq.get(p, -1) >= round_id)
         return acks >= self.quorum
+
+    # ------------------------------------------------------------------ edges pull (D35, S26)
+    def committed_entries(self, from_index: int, max_n: int) -> list[LogEntry]:
+        """Up to ``max_n`` committed entries from ``from_index`` (any voter may serve them:
+        committed entries never change, 5.4.3)."""
+        if from_index < 1 or from_index > self.commit_index:
+            return []
+        return self._log.entries_from(from_index, min(max_n, self.commit_index - from_index + 1))
+
+    def term_at(self, index: int) -> int | None:
+        """Term of the entry at ``index`` (0 for index 0), None if we do not have it."""
+        return self._log.term_at(index)
+
+    def install_committed(self, entries: Sequence[LogEntry], commit: int, term: int,
+                          leader: str | None, now_ms: int) -> int:
+        """Learner: store entries a voter said are committed, then apply up to ``commit``.
+
+        ``entries`` must continue our log (the caller fetched from ``last_index + 1`` after a
+        matching ``prev`` check); anything else is ignored. ``commit`` is the voter's commit
+        index: entries we already hold up to it are committed too (after a restart our commit
+        index starts at 0). ``term``/``leader`` are the voter's view, used to forward writes.
+        Returns the number of new entries."""
+        if not self.is_learner:
+            raise RuntimeError("install_committed is for learners")
+        self._now = now_ms
+        if term > self.term:
+            self._become_follower(term, now_ms)
+        if term >= self.term and leader is not None:
+            self.leader_id = leader
+        new = [e for e in entries if e.index > self.last_index]
+        if new and (new[0].index != self.last_index + 1 or any(
+                b.index != a.index + 1 for a, b in zip(new, new[1:], strict=False))):
+            return 0
+        if new:
+            self._storage.append(list(new))
+            for e in new:
+                self._log.append(e)
+            self.stats["entries_installed"] += len(new)
+        target = min(commit, self.last_index)
+        if target > self.commit_index:
+            self.commit_index = target
+            self.stats["commit_advances"] += 1
+            self._apply_committed()
+        return len(new)
+
+    def drop_conflicting_last(self) -> bool:
+        """Learner: remove our last entry after a voter reported that it holds that index
+        committed with another term (``FETCH_CONFLICT``): ours never committed (left over from
+        push replication). One entry per conflict, like Raft's step back of ``next_index``;
+        committed entries never conflict, so nothing committed is lost. False if there is
+        nothing it could drop."""
+        if not self.is_learner or self.last_index <= self.commit_index:
+            return False
+        self._storage.truncate_from(self.last_index)
+        self.stats["entries_truncated"] += self._log.truncate_from(self.last_index)
+        return True
 
     def add_learner(self, node_id: str) -> None:
         """Start replicating to an edge node (not logged; runtime configuration)."""
@@ -358,6 +418,13 @@ class RaftNode:
     def _voter_peers(self) -> list[str]:
         """Other voters (the only nodes counted for elections, commit and check-quorum)."""
         return [v for v in self.voters if v != self.node_id]
+
+    def _push_peers(self) -> list[str]:
+        """Who the leader sends APPEND_ENTRIES to: other voters, plus learners unless they pull
+        (``RaftConfig.push_to_learners``, D35)."""
+        if self.config.push_to_learners:
+            return self._peers()
+        return self._voter_peers()
 
     def _peers(self) -> list[str]:
         """Everyone the leader sends APPEND_ENTRIES to: other voters, then learners."""
@@ -528,7 +595,7 @@ class RaftNode:
         # may only count replicas for entries of its own term (5.4.2, Figure 8).
         self._append_local("NOOP", {}, f"{self.node_id}-noop-{self.term}", now_ms)
         self._advance_commit(now_ms)
-        for p in self._peers():
+        for p in self._push_peers():
             self._send_append(p, now_ms)
 
     def _on_request_vote(self, src: str, msg: dict[str, Any], now_ms: int) -> None:
@@ -691,7 +758,7 @@ class RaftNode:
             self.stats["commit_advances"] += 1
             self._apply_committed()
             # Tell followers right away instead of waiting for the next heartbeat.
-            for p in self._peers():
+            for p in self._push_peers():
                 self._send_append(p, now_ms)
 
     def _check_quorum(self, now_ms: int) -> None:

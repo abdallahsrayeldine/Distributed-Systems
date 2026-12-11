@@ -189,6 +189,12 @@ class RaftNode:
         # group commit (D35, S24): several (type, data, req_id) entries, one storage append (one fsync),
         # one APPEND_ENTRIES round, the same ts for all; their indexes, or None if not leader
     def add_learner(self, node_id: str) -> None / remove_learner(self, node_id: str) -> None   # edge nodes (not logged)
+    # Edges pull (D35, S26, V15), with RaftConfig.push_to_learners=False (the node's setting; the core
+    # default stays push): the leader sends no APPEND_ENTRIES to learners and lists only pushed-to peers
+    # in status()["peers"]. Voter: committed_entries(from_index, max_n), term_at(i). Learner:
+    # install_committed(entries, commit, term, leader, now_ms) stores entries that continue its log and
+    # applies up to min(commit, last_index); drop_conflicting_last() removes its last entry after a
+    # FETCH_CONFLICT (never a committed one).
     # read-only state: role, term, leader_id, commit_index, last_applied, last_index, last_term,
     # entry(i) -> LogEntry | None, entries_from(i, n), status() -> dict (role, term, leader, commit, applied,
     # last_index, per-peer match_index and last_heard_ms), stats: dict[str,int]
@@ -319,8 +325,18 @@ it has applied that index (at most `commit_timeout_s`) and answers from its own 
 `read_index` and `fresh: true`; otherwise `UNAVAILABLE`. A leader that is not ready, or cannot reach a
 majority, never answers a fresh read. Default reads stay fast and may be stale.
 
+**Edges pull (D35, S26, V15).** An edge long-polls `FETCH {prev_index, prev_term, max, wait_ms, load}` at a voter (its
+own zone first, else spread by its id; a source that fails or has nothing new three times in a row is replaced). The
+voter waits up to `wait_ms` (at most 2 s) for a commit after `prev_index`, then answers `RESULT` with `entries`
+(committed only), `commit`, `term`, `leader`; if it holds `prev_index` committed with another term it answers
+`FETCH_CONFLICT` and the edge drops its last entry and asks again. Edges still forward writes and `READ_INDEX` to the
+leader named in the replies. For the autoscaler the leader takes an edge's load from the `FETCH` it served itself
+(10 s), else from the name-server record (`load`, S25); an edge whose load nobody knows counts as busy, never idle.
+
 **STATUS reply** (`RESULT.data`): `{node_id, role, term, leader, commit, applied, last_index, load, ready, voters,
-learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>}`.
+learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>,
+zone, fetch_source}` (`peers` lists only nodes the leader replicates to; `fetch_source` = the voter an edge fetches
+from).
 `ready` = registered (if a name server is used) and caught up with the leader's commit index. **METRICS**:
 `{bid_latency_ms: {p50, p95, max, count}, commits_per_s, failover_ms, bids_total}`. **LOG_TAIL**: `{entries: [...]}`.
 **Local files** under `data_dir`: `meta.json`, `log.jsonl` (Raft storage), `events.jsonl` (structured log with `commit`
