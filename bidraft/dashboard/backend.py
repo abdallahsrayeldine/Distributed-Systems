@@ -210,10 +210,16 @@ class Backend:
                          if c["up"] and c["status"].get("role") == "LEADER"
                          and c["status"].get("ready")]
         leader = max(ready_leaders)[1] if ready_leaders else None
+        # the leader's voter set, else the newest membership change any node knows (S28): a
+        # node that missed a removal still lists the old, longer set (ISSUE-433)
         voters: list[str] = []
-        for c in nodes.values():
-            if c["up"] and len(c["status"].get("voters", [])) > len(voters):
-                voters = list(c["status"]["voters"])
+        if leader is not None:
+            voters = list(nodes[leader]["status"].get("voters", []))
+        else:
+            known = [(int(c["status"].get("config_index", 0)), len(c["status"].get("voters", [])),
+                      list(c["status"].get("voters", []))) for c in nodes.values() if c["up"]]
+            if known:
+                voters = max(known)[2]
         up_voters = [v for v in voters if nodes.get(v, {}).get("up")]
         previous = self._snapshot or {}
         return {
@@ -398,11 +404,13 @@ class Backend:
     # ------------------------------------------------------------------ process control
 
     def launcher_for(self, node: str) -> str | None:
-        """Name of the launcher that manages `node`: its `launcher` field, else the only one."""
+        """Name of the launcher that manages `node`: its `launcher` field, else the launcher
+        named after its `machine` (the `cluster.json` deploy.py wrote before ISSUE-432), else
+        the only one."""
         entry = self.cluster.nodes.get(node, {})
-        named = entry.get("launcher")
-        if isinstance(named, str) and named in self.cluster.launchers:
-            return named
+        for named in (entry.get("launcher"), entry.get("machine")):
+            if isinstance(named, str) and named in self.cluster.launchers:
+                return named
         if len(self.cluster.launchers) == 1:
             return next(iter(self.cluster.launchers))
         return None

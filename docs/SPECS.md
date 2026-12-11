@@ -127,7 +127,8 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 | Writes | through `UserClient.write` with a 8 s deadline and a request id namespaced by user; the node's RESULT (`ok`, `code`, `data`, `index`) is returned unchanged, so rejection codes and the proxy-bid outcome show in the UI |
 | Live feed | one `watch` supervised by `EventHub`: ring buffer of 2000 events, de-duplicated by `(index, seq)`, SSE id `index.seq`, resume with `Last-Event-ID`, bounded per-client queue (overflow sends `lagged` and a resync); the hub moves to another reachable node when the current one fails |
 | Faults | `isolate` = a partition rule on that node alone (one-sided, enough because outbound and inbound are both blocked on it); `heal_all` heals every reachable node |
-| Process control | launcher messages KILL, RESTART, SPAWN, LIST; a node maps to a launcher by the `launcher` field in `cluster.json` (or the only launcher) |
+| Process control | launcher messages KILL, RESTART, SPAWN, LIST; a node maps to a launcher by the `launcher` field in `cluster.json` (written by `deploy.py`), else by its `machine` field, else the only launcher (ISSUE-432) |
+| Quorum tile | voter set of the ready leader, else of the node with the newest `config_index` (S28, ISSUE-433) |
 | Secrecy | public views hide maximum bids (the state machine already does); the admin log tail shows the maximum of a MAX_BID as `"hidden"` unless the dashboard runs with `--show-secrets` (then the node shows it only to a request signed with the cluster key, when the cluster has one); the note under the table says which (D35, S27, problem #5) |
 | Time | countdowns use the server's clock offset; node deadlines are the leader's wall clock, so skew between the leader's machine and the laptop shifts a countdown (the node stays authoritative) |
 | Checker | `/api/checker` runs `load_run` and `check` over `--data-dir` in a worker thread, cached for 2 s |

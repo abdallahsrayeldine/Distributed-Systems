@@ -29,8 +29,11 @@ dashboard then signs FAULT and launcher commands, and `--show-secrets` works (a 
 only to a signed request). Without the key those buttons answer `UNAUTHENTICATED`.
 
 Process control (kill, restart, start) needs a `launcher` entry per machine in `cluster.json`, and
-each node may name its launcher with a `"launcher": "<name>"` field; with a single launcher it is
-used for all nodes. Without launchers the buttons answer "no launcher".
+each node names its launcher with a `"launcher": "<name>"` field (`tools/deploy.py` writes it), else
+the launcher named after its `machine` field (older generated files, ISSUE-432); with a single
+launcher it is used for all nodes. Without launchers the buttons answer "no launcher". The quorum
+tile counts the ready leader's voter set, else the newest membership change a node reports (S28,
+ISSUE-433).
 
 ## Modules
 
