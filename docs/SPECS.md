@@ -22,6 +22,7 @@ Values marked *tunable* live in config, never in code.
 | Voters | 3 (4 and 5 for scaling runs, set at start-up) | Plan 1, 8 |
 | Heartbeat | 100 ms, *tunable* | Plan 5.1 |
 | Election timeout | random 500-1000 ms, *tunable* | Plan 5.1 |
+| Clock bound | `max_clock_skew_ms` 1000, *tunable* (0 = off): voters refuse a candidate whose clock is further away; a leader steps down when fewer than a majority of voters (itself included) are within it; offsets from `APPEND_REPLY` (`clock_ms`, Cristian) | D35, S21 |
 | Persistence | term, vote and log written to disk before replying | Plan 5.1, Raft paper Fig. 2 |
 | Votes | one per term, only for an up-to-date candidate | Plan 5.1 |
 | New leader | appends a no-op entry first; commits only current-term entries by counting replicas (Raft 5.4.2) | Plan 5.1 |

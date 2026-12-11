@@ -60,12 +60,17 @@ class RaftConfig:
     election_timeout_min_ms: int = 500
     election_timeout_max_ms: int = 1000
     max_entries_per_append: int = 64
+    #: Clock bound (D35, S21): a voter refuses a candidate whose clock differs from its own by
+    #: more than this, and a leader steps down when it cannot count a majority of voters within
+    #: it. 0 switches the bound off.
+    max_clock_skew_ms: int = 1000
 
 
 _STAT_KEYS = (
     "ticks", "messages_sent", "messages_received", "prevotes_started", "prevotes_granted",
     "prevotes_denied", "elections_started", "votes_granted", "votes_denied", "leaders_elected",
-    "step_downs", "check_quorum_step_downs", "proposals", "appends_sent", "appends_received",
+    "step_downs", "check_quorum_step_downs", "clock_denials", "clock_step_downs", "proposals",
+    "appends_sent", "appends_received",
     "appends_rejected", "entries_appended", "entries_truncated", "entries_applied",
     "commit_advances",
 )
@@ -94,6 +99,8 @@ class RaftNode:
         cfg = config if config is not None else RaftConfig()
         if not 0 < cfg.heartbeat_ms < cfg.election_timeout_min_ms <= cfg.election_timeout_max_ms:
             raise ValueError("need 0 < heartbeat < election_timeout_min <= election_timeout_max")
+        if cfg.max_clock_skew_ms < 0:
+            raise ValueError("max_clock_skew_ms must be >= 0 (0 = off)")
         if learner and node_id in voters:
             raise ValueError("a learner must not be in the voter set")
         if not learner and node_id not in voters:
@@ -134,6 +141,7 @@ class RaftNode:
         self._last_heard: dict[str, int] = {}
         self.peer_load: dict[str, float] = {}   # load each peer reported in its last reply
         self._last_sent: dict[str, int] = {}
+        self._clock_offset: dict[str, int] = {}  # peer clock minus ours, from APPEND_REPLY
 
         self._listeners: list[Callable[[LogEntry, Any], None]] = []
         self.on_role_change: Callable[[Role, int], None] | None = None
@@ -187,6 +195,7 @@ class RaftNode:
                     "heard_ago_ms": None if heard is None else self._now - heard,
                     "learner": p in self._learners,
                     "load": self.peer_load.get(p),
+                    "clock_offset_ms": self._clock_offset.get(p),
                 }
         return {
             "id": self.node_id, "role": self.role.value, "term": self.term,
@@ -292,7 +301,8 @@ class RaftNode:
     def remove_learner(self, node_id: str) -> None:
         """Stop replicating to an edge node."""
         self._learners.discard(node_id)
-        for table in (self._next_index, self._match_index, self._last_heard, self._last_sent):
+        for table in (self._next_index, self._match_index, self._last_heard, self._last_sent,
+                      self._clock_offset):
             table.pop(node_id, None)
         self.peer_load.pop(node_id, None)
 
@@ -362,6 +372,29 @@ class RaftNode:
         if old is not self.role:
             self._fire_role_change()
 
+    def _clock_within_bound(self, clock_ms: Any, now_ms: int) -> bool:
+        """True if a peer clock reading is within the bound of ours (or the check is off, or the
+        peer sent no reading)."""
+        bound = self.config.max_clock_skew_ms
+        if bound == 0 or isinstance(clock_ms, bool) or not isinstance(clock_ms, int):
+            return True
+        return abs(clock_ms - now_ms) <= bound
+
+    def _record_clock_offset(self, src: str, msg: dict[str, Any], now_ms: int) -> None:
+        """Estimate ``src``'s clock offset from an APPEND_REPLY (Cristian): the follower read its
+        clock about half way between our send (``echo_ms``) and now."""
+        clock, echo = msg.get("clock_ms"), msg.get("echo_ms")
+        if src not in self.voters or not isinstance(clock, int) or not isinstance(echo, int) \
+                or isinstance(clock, bool) or not 0 < echo <= now_ms:
+            return
+        self._clock_offset[src] = clock - (echo + now_ms) // 2
+
+    def _peer_clock_ok(self, peer: str) -> bool:
+        """True unless ``peer``'s last estimated offset exceeds the bound."""
+        bound = self.config.max_clock_skew_ms
+        offset = self._clock_offset.get(peer)
+        return bound == 0 or offset is None or abs(offset) <= bound
+
     def _clear_leader_state(self) -> None:
         """Forget per-peer replication state (only meaningful while leading)."""
         self._next_index.clear()
@@ -369,6 +402,7 @@ class RaftNode:
         self._last_heard.clear()
         self.peer_load.clear()
         self._last_sent.clear()
+        self._clock_offset.clear()
 
     def _init_peer(self, peer: str, now_ms: int) -> None:
         """Start tracking ``peer``: optimistic next_index (5.3), nothing known to match."""
@@ -404,7 +438,7 @@ class RaftNode:
         for p in self._voter_peers():
             self._send(p, rpc.request_vote(
                 self.node_id, self._new_req_id(), self._prevote_term,
-                self.last_index, self.last_term, True))
+                self.last_index, self.last_term, True, now_ms))
 
     def _start_election(self, now_ms: int) -> None:
         """A majority would vote for us: really increment the term and request votes (5.2)."""
@@ -422,7 +456,7 @@ class RaftNode:
         for p in self._voter_peers():
             self._send(p, rpc.request_vote(
                 self.node_id, self._new_req_id(), self.term,
-                self.last_index, self.last_term, False))
+                self.last_index, self.last_term, False, now_ms))
 
     def _become_leader(self, now_ms: int) -> None:
         """Won the election: reset replication state, append a NOOP (5.4.2) and announce."""
@@ -452,10 +486,13 @@ class RaftNode:
         up_to_date = self._log.is_up_to_date(int(msg["last_log_index"]), int(msg["last_log_term"]))
         lease = self._in_lease(now_ms)
         reply_to = msg.get("req_id")
+        clock_ok = self._clock_within_bound(msg.get("clock_ms"), now_ms)
+        if not clock_ok:
+            self.stats["clock_denials"] += 1
 
         if prevote:
             # No state change on this side: neither term, vote nor election timer.
-            grant = known and term > self.term and not lease and up_to_date
+            grant = known and term > self.term and not lease and up_to_date and clock_ok
             self.stats["prevotes_granted" if grant else "prevotes_denied"] += 1
             self._send(src, rpc.vote(self.node_id, self._new_req_id(), reply_to,
                                      term if grant else self.term, grant, True))
@@ -472,6 +509,7 @@ class RaftNode:
             self._become_follower(term, now_ms)
         grant = (
             known and term == self.term and self.voted_for in (None, cand) and up_to_date
+            and clock_ok
         )
         if grant:
             # One vote per term, and it must survive a crash (otherwise a restarted node could
@@ -547,6 +585,7 @@ class RaftNode:
             return
         self._last_heard[src] = now_ms
         self.peer_load[src] = float(msg.get("load", 0) or 0)
+        self._record_clock_offset(src, msg, now_ms)
         if msg["success"]:
             match = min(int(msg["match_index"]), self.last_index)
             if match >= self._match_index[src]:
@@ -595,13 +634,18 @@ class RaftNode:
                 self._send_append(p, now_ms)
 
     def _check_quorum(self, now_ms: int) -> None:
-        """D16: step down if a majority of voters was not heard within the maximum timeout."""
+        """D16: step down if a majority of voters was not heard within the maximum timeout.
+
+        Clock bound (D35, S21): a voter whose last reported clock differs from ours by more than
+        ``max_clock_skew_ms`` does not count, so a leader whose clock runs away from the majority
+        stops stamping log entries within about one heartbeat."""
         window = self.config.election_timeout_max_ms
-        heard = 1 + sum(
-            1 for p in self._voter_peers() if now_ms - self._last_heard.get(p, 0) <= window
-        )
-        if heard >= self.quorum:
+        heard = [p for p in self._voter_peers() if now_ms - self._last_heard.get(p, 0) <= window]
+        in_bound = 1 + sum(1 for p in heard if self._peer_clock_ok(p))
+        if in_bound >= self.quorum:
             return
+        if 1 + len(heard) >= self.quorum:
+            self.stats["clock_step_downs"] += 1
         self.stats["check_quorum_step_downs"] += 1
         self._last_leader_contact = None  # we no longer believe in a leader (lease rule)
         self._become_follower(self.term, now_ms)
@@ -616,7 +660,7 @@ class RaftNode:
         if term < self.term:
             self.stats["appends_rejected"] += 1
             self._send(src, rpc.append_reply(self.node_id, self._new_req_id(), reply_to, self.term,
-                                             False, 0, 0, self.load_fn(), echo))
+                                             False, 0, 0, self.load_fn(), echo, now_ms))
             return
         if self.role is Role.LEADER and term == self.term:
             return  # impossible by election safety (one leader per term); ignore defensively
@@ -639,7 +683,7 @@ class RaftNode:
             else:
                 conflict = self._log.first_index_of_term(mine, prev)
             self._send(src, rpc.append_reply(self.node_id, self._new_req_id(), reply_to, self.term,
-                                             False, 0, conflict, self.load_fn(), echo))
+                                             False, 0, conflict, self.load_fn(), echo, now_ms))
             return
 
         entries = [LogEntry.from_dict(d) for d in msg["entries"]]
@@ -677,7 +721,7 @@ class RaftNode:
             self.stats["commit_advances"] += 1
             self._apply_committed()
         self._send(src, rpc.append_reply(self.node_id, self._new_req_id(), reply_to, self.term,
-                                         True, match, 0, self.load_fn(), echo))
+                                         True, match, 0, self.load_fn(), echo, now_ms))
 
     def _apply_committed(self) -> None:
         """Apply committed entries in order, each exactly once, then notify listeners."""

@@ -13,7 +13,7 @@ Replies to requests use `RESULT` (or `NOT_LEADER`); streaming updates use `EVENT
 ## Raft (between voters, and from the leader to edge nodes)
 
 ### REQUEST_VOTE
-Ask for a vote (or a pre-vote, D26). From **candidate** to **voter**.
+Ask for a vote (or a pre-vote, D26). `clock_ms` is the candidate's clock: a voter refuses a candidate more than `max_clock_skew_ms` away from its own clock (D35). From **candidate** to **voter**.
 Required fields: `term`, `candidate_id`, `last_log_index`, `last_log_term`, `prevote`.
 
 ```json
@@ -25,7 +25,8 @@ Required fields: `term`, `candidate_id`, `last_log_index`, `last_log_term`, `pre
   "candidate_id": "n2",
   "last_log_index": 7,
   "last_log_term": 2,
-  "prevote": false
+  "prevote": false,
+  "clock_ms": 1764684000090
 }
 ```
 
@@ -78,7 +79,7 @@ Required fields: `term`, `leader_id`, `prev_log_index`, `prev_log_term`, `entrie
 ```
 
 ### APPEND_REPLY
-Answer to APPEND_ENTRIES; carries the node's load for the autoscaler. From **voter or edge node** to **leader**.
+Answer to APPEND_ENTRIES; carries the node's load for the autoscaler and its clock (`clock_ms`), from which the leader estimates the clock offset (D35). From **voter or edge node** to **leader**.
 Required fields: `term`, `success`, `match_index`, `conflict_index`, `load`, `echo_ms`.
 
 ```json
@@ -92,7 +93,8 @@ Required fields: `term`, `success`, `match_index`, `conflict_index`, `load`, `ec
   "match_index": 7,
   "conflict_index": 0,
   "load": 12,
-  "echo_ms": 1764684000100
+  "echo_ms": 1764684000100,
+  "clock_ms": 1764684000104
 }
 ```
 

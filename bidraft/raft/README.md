@@ -9,7 +9,7 @@ the same code runs on the simulator (`bidraft/simulation/`) and on real TCP.
 
 | File | Role |
 |---|---|
-| `node.py` | `RaftNode`, `RaftConfig`, `Role`: elections, pre-vote, check-quorum, replication, commit, apply, learners, `status()`, stats |
+| `node.py` | `RaftNode`, `RaftConfig`, `Role`: elections, pre-vote, check-quorum, clock bound (D35: `clock_ms` in votes and replies, `max_clock_skew_ms`), replication, commit, apply, learners, `status()` (per-peer `clock_offset_ms`), stats |
 | `log.py` | `RaftLog`: in-memory 1-based log (term lookup, truncation, `conflict_index` helper, up-to-date check) |
 | `storage.py` | `Storage` protocol, `MemoryStorage` (survives simulated crashes), `FileStorage` (`meta.json` via temp file + fsync + atomic rename; `log.jsonl` append + fsync; truncate by rewriting through a temp file; torn last line tolerated on load) |
 | `rpc.py` | Builders for the four wire messages, so the dict shapes live in one place |

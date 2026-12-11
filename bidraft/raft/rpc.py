@@ -19,14 +19,19 @@ RAFT_TYPES = frozenset({REQUEST_VOTE, VOTE, APPEND_ENTRIES, APPEND_REPLY})
 
 
 def request_vote(
-    sender: str, req_id: str, term: int, last_log_index: int, last_log_term: int, prevote: bool
+    sender: str, req_id: str, term: int, last_log_index: int, last_log_term: int, prevote: bool,
+    clock_ms: int | None = None,
 ) -> dict[str, Any]:
-    """REQUEST_VOTE; with ``prevote`` true it is the D26 pre-vote probe (term = current + 1)."""
-    return {
+    """REQUEST_VOTE; with ``prevote`` true it is the D26 pre-vote probe (term = current + 1).
+    ``clock_ms`` is the candidate's clock, checked against the voter's (D35, clock bound)."""
+    msg: dict[str, Any] = {
         "type": REQUEST_VOTE, "from": sender, "req_id": req_id, "term": term,
         "candidate_id": sender, "last_log_index": last_log_index,
         "last_log_term": last_log_term, "prevote": prevote,
     }
+    if clock_ms is not None:
+        msg["clock_ms"] = clock_ms
+    return msg
 
 
 def vote(
@@ -54,10 +59,16 @@ def append_entries(
 def append_reply(
     sender: str, req_id: str, reply_to: str | None, term: int, success: bool,
     match_index: int, conflict_index: int, load: float, echo_ms: int,
+    clock_ms: int | None = None,
 ) -> dict[str, Any]:
-    """APPEND_REPLY; ``conflict_index`` lets the leader skip a whole conflicting term at once."""
-    return {
+    """APPEND_REPLY; ``conflict_index`` lets the leader skip a whole conflicting term at once.
+    ``clock_ms`` is the follower's clock; with ``echo_ms`` the leader estimates the offset
+    between the two clocks (Cristian's method; D35, clock bound)."""
+    msg: dict[str, Any] = {
         "type": APPEND_REPLY, "from": sender, "req_id": req_id, "reply_to": reply_to,
         "term": term, "success": success, "match_index": match_index,
         "conflict_index": conflict_index, "load": load, "echo_ms": echo_ms,
     }
+    if clock_ms is not None:
+        msg["clock_ms"] = clock_ms
+    return msg
