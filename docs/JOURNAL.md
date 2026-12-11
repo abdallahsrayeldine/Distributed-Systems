@@ -234,3 +234,11 @@ after every failure step, and a last `tools/deploy.py check` reported `OK: all i
 Still open for the group: the owners' names in `docs/OWNERSHIP.md` and the demo date; P2 items
 (group commit, early rejection, runtime voter addition) and a fan-out measurement with several
 load-generator processes were not done.
+
+## 2026-12-11: design review and the improvement plan
+After the presentation the user asked for the theoretical approach, its limits and its problems. A
+review sorted 23 problems into distributed-systems problems (14), partly (4) and not (5: auction
+rules and security). The user chose to resolve the 18 distributed ones: simplified builds for
+everything inside one Raft group, design only for several groups and regions (D34-D36). The plan,
+its slices S20-S30 and the experiments are in `docs/IMPROVEMENT_PLAN.md`. Found during the review
+and fixed first in S20: CLI request ids can collide for one user (ISSUE-427).
