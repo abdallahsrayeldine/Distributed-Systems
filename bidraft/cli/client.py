@@ -38,6 +38,7 @@ class UserClient:
         self.entry_nodes = entry_nodes or cluster.node_ids()
         self._timeout = request_timeout_s
         self._seq = itertools.count(1)
+        self._read_ids = itertools.count(1)   # reads are not writes: own ids, no session number
         self.session = "%s.%s" % (user_id, secrets.token_hex(8))
         self._waiting: set[int] = set()   # our sequence numbers still without a final answer
         self.last_node: str | None = None
@@ -121,7 +122,8 @@ class UserClient:
         candidates = [node] if node else list(self.entry_nodes)
         last: Exception | None = None
         for target in candidates:
-            msg = {"type": type_, "from": self.user_id, "req_id": self.new_req_id(), **fields}
+            msg = {"type": type_, "from": self.user_id,
+                   "req_id": "%s-r%d" % (self.session, next(self._read_ids)), **fields}
             try:
                 return await self._client.request(target, msg, self._timeout)
             except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:

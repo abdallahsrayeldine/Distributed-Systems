@@ -83,6 +83,7 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 - Voter set = the first `expected_voters` ids registered as `voter` (sorted), identical on every node.
 - Leader duties run every 50 ms; a CLOSE/SETTLE proposal is not repeated for 2 s.
 - QUERY `what`: `auctions`, `auction`, `balance`, `balances`, `digest` (all answered from the node's applied state, with `applied`).
+- Read levels (D35, S23): default = fast, from the node's applied state, may be stale; `fresh: true` = ReadIndex (leader-confirmed read index, one heartbeat round; followers and edges ask with `READ_INDEX`), linearizable, `UNAVAILABLE` if no leader can confirm or the node cannot catch up within `commit_timeout_s`. CLI `--fresh`.
 
 ## Measurements (`bidraft/loadgen`)
 | Spec | Value |

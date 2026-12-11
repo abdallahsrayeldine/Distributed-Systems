@@ -276,3 +276,13 @@ its test showed that a deadline shortened by the first bid went unnoticed, becau
 saw the auction at that bid, so it now records the deadline at creation. The checker reads the
 window from the state module at call time, because scenario tests shorten it. A real-cluster
 scenario kills the leader one second before the end: the bid sent after the original deadline wins.
+
+## 2026-12-11: S23 fresh reads (ReadIndex)
+Two read levels now. Default reads stay fast and say how far the node has applied. `fresh: true`
+uses ReadIndex: the leader notes its commit index, confirms with one heartbeat round that a majority
+still follows it (answers to messages sent after the read began, tracked by `echo_ms`), and the node
+answers once it has applied that far; followers and edges ask the leader with the new `READ_INDEX`
+message and answer locally. A real-cluster scenario shows the point: a follower cut off from
+replication answers a fast read with a balance of 0 but refuses the fresh read, and a leader cut off
+from everyone refuses a fresh read instead of serving its old state. The CLI has `--fresh`; client
+reads no longer use session sequence numbers.

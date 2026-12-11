@@ -60,6 +60,7 @@ class Node:
         self.addrs: dict[str, tuple[str, int]] = {}
         self.roles: dict[str, str] = {}
         self.raft: RaftNode | None = None
+        self._read_seq = 0                       # READ_INDEX request ids (fresh reads, D35)
         self.state = AuctionState()
         self.gateway: Gateway | None = None
         self.duties: LeaderDuties | None = None
@@ -518,7 +519,11 @@ class Node:
             if kind == "PLACE_BID" and out.get("ok"):
                 self.bid_latency.record((time.monotonic() - started) * 1000)
         elif kind == "QUERY":
-            await reply(self._query(msg))
+            await reply(await self._fresh_query(msg) if msg.get("fresh") else self._query(msg))
+        elif kind == "READ_INDEX":
+            index = await self.read_index()
+            await reply(self._result(True, "OK", {"read_index": index}) if index is not None
+                        else self._result(False, "NOT_LEADER", {"leader": self.raft.leader_id}))
         elif kind == "SUBSCRIBE":
             self.feed.subscribe(str(msg["auction_id"]), int(msg.get("since", 0) or 0), reply,
                                 lambda: reply.closed)
@@ -530,6 +535,62 @@ class Node:
             await reply(self._result(True, "OK", self.metrics()))
         else:
             await reply(self._result(False, "UNSUPPORTED", {"type": kind}))
+
+    async def read_index(self) -> int | None:
+        """Leader: ReadIndex (Raft thesis 6.4, D35/S23). Note the commit index, send one heartbeat
+        round and wait until a majority answered a message sent after that; None if this node is
+        not a ready leader or loses leadership or the round times out."""
+        raft, gateway = self.raft, self.gateway
+        assert raft is not None and gateway is not None
+        if raft.role is not Role.LEADER or not gateway.ready():
+            return None
+        index, term, start = raft.commit_index, raft.term, self.now()
+        raft.heartbeat_now(start)
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + raft.config.election_timeout_max_ms / 1000.0
+        while not raft.leadership_confirmed_since(start):
+            if raft.role is not Role.LEADER or raft.term != term or loop.time() > give_up:
+                return None
+            await asyncio.sleep(0.005)
+        return index
+
+    async def _fresh_index(self) -> int | None:
+        """A read index from the leader: our own if we lead, else asked with READ_INDEX."""
+        raft = self.raft
+        assert raft is not None
+        if raft.role is Role.LEADER:
+            return await self.read_index()
+        if raft.leader_id is None:
+            return None
+        self._read_seq += 1
+        try:
+            reply = await self._forward(raft.leader_id, {
+                "type": "READ_INDEX", "req_id": "%s-ri-%d" % (self.cfg.id, self._read_seq)})
+        except (asyncio.TimeoutError, ConnectionError, ValueError):
+            return None
+        index = reply.get("data", {}).get("read_index") if reply.get("ok") else None
+        return index if isinstance(index, int) and not isinstance(index, bool) else None
+
+    async def _fresh_query(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """QUERY with `fresh`: answer only after applying up to a leader-confirmed read index, so
+        the answer includes every write confirmed before the read started (linearizable)."""
+        raft = self.raft
+        assert raft is not None
+        index = await self._fresh_index()
+        if index is None:
+            return self._result(False, "UNAVAILABLE", {"error": "no leader confirmed a read index"})
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + self.cfg.commit_timeout_s
+        while raft.last_applied < index:
+            if loop.time() > give_up:
+                return self._result(False, "UNAVAILABLE",
+                                    {"error": "not caught up to read index %d" % index})
+            await asyncio.sleep(0.005)
+        out = self._query(msg)
+        if out.get("ok"):
+            out["data"]["read_index"] = index
+            out["data"]["fresh"] = True
+        return out
 
     def _query(self, msg: dict[str, Any]) -> dict[str, Any]:
         """QUERY: read the node's own applied state."""
