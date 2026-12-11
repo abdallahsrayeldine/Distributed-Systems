@@ -47,7 +47,7 @@ Newline-delimited JSON over TCP with asyncio (plan Section 5.5, slice S1; contra
 ## Authentication (D35, S27)
 With `auth=Authenticator(...)` the client signs every message and drops replies without a valid
 MAC; the server refuses node and control messages (`AUTH_TYPES`: Raft, FETCH, READ_INDEX, FAULT,
-REGISTER, HEARTBEAT, launcher commands) without one (Raft silently, others with RESULT
+ADD_VOTER, REMOVE_VOTER, REGISTER, HEARTBEAT, launcher commands) without one (Raft silently, others with RESULT
 `UNAUTHENTICATED`) and signs every reply. User messages stay open: users have no key. There is no
 encryption, and a node holding the key is trusted (Byzantine faults are out of scope). The key
 itself is never logged; `repr(Authenticator)` hides it.

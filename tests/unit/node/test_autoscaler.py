@@ -1,6 +1,8 @@
 """Autoscaler policy: sustained load starts an edge node, sustained quiet stops one."""
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from bidraft.node.autoscaler import AutoscaleConfig, Autoscaler, edge_number
@@ -104,3 +106,52 @@ def test_an_edge_with_unknown_load_is_never_taken_for_idle(monkeypatch) -> None:
                                         cooldown_s=0))
     for t in (0, 1000, 2000):
         assert scaler.decide({"n1": 0.0}, {"e1": float("inf")}, t) is None   # never stopped
+
+
+def test_new_edge_ids_skip_voter_ids_and_promoted_edges() -> None:
+    scaler = Autoscaler(CFG)
+    assert scaler.next_edge_id(["n1", "n2", "n3"]) == "e1"           # voter numbers are not edges
+    assert scaler.next_edge_id(["n1", "n2", "e1", "n3", "e2"]) == "e3"   # e1 promoted (S28)
+
+
+def _leader_with_members(voters: list[str], learners: list[str]) -> Any:
+    """A Node whose Raft is a stub leader with the given voter and learner sets."""
+    import types
+
+    from bidraft.node import Node, NodeConfig
+    from bidraft.raft.node import RaftConfig, Role
+
+    n = Node(NodeConfig(id="n1", peers={"n1": {"host": "127.0.0.1", "port": 1}},
+                        autoscale={"enabled": True, "launchers": [{"host": "h", "port": 1}]}))
+    n.raft = types.SimpleNamespace(  # type: ignore[assignment]
+        config=RaftConfig(push_to_learners=False), role=Role.LEADER, voters=voters,
+        learners=learners, peer_load={})
+    n.gateway = types.SimpleNamespace(  # type: ignore[assignment]
+        ready=lambda: True, inflight_count=0)
+    return n
+
+
+def test_the_autoscaler_never_counts_a_removed_voter_as_an_edge() -> None:
+    # n3 was removed by a membership change (S28): it is a learner but not an edge the
+    # autoscaler may stop; e1 was promoted and is a voter now
+    n = _leader_with_members(["e1", "n1", "n2"], ["e2", "n3"])
+    seen: list[dict[str, float]] = []
+    n.autoscaler.decide = lambda voters, edges, now: seen.append(edges)  # type: ignore[method-assign]
+    n._autoscale_step(0)
+    assert list(seen[0]) == ["e2"]
+
+
+def test_a_started_edge_never_reuses_the_id_of_a_promoted_edge() -> None:
+    import asyncio
+
+    n = _leader_with_members(["e1", "n1", "n2"], ["e2", "n3"])
+    sent: list[dict[str, Any]] = []
+
+    async def request(dst: str, msg: dict[str, Any], timeout: float) -> dict[str, Any]:
+        sent.append(msg)
+        return {"ok": True}
+
+    import types
+    n.launcher_client = types.SimpleNamespace(request=request)  # type: ignore[assignment]
+    asyncio.run(n._scale("start", None))
+    assert sent[0]["type"] == "START_EDGE" and sent[0]["node_id"] == "e3"

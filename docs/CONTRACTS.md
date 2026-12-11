@@ -369,8 +369,11 @@ operator messages: signed on a keyed cluster (`AUTH_TYPES`). ADD_VOTER needs a k
 waits until the `CONFIG` entry is committed (`OK {index, voters}`, or `TIMEOUT` after `commit_timeout_s`). Every node
 runs the fetch loop, which idles while the node is a voter or a leader has pushed to it recently, so a removed voter
 keeps up by pulling and a promoted edge stops pulling. A node whose membership changes registers again with the name
-server under its new role (`voter`/`edge`); STATUS `node_role` follows it. Replacing a dead voter: remove it first,
-then add an edge (never a window with four voters and one of them down).
+server under its new role (`voter`/`edge`); STATUS `node_role` follows it. At start a node reads the newest `CONFIG`
+in its own log first: if there is one it registers with the role it gives, starts Raft from the saved start-up set
+(else the logged set) without waiting for `expected_voters` voter records, and does not rewrite `bootstrap.json`.
+The autoscaler manages only `eN` learners and never reuses the id of a promoted edge. Replacing a dead voter: remove
+it first, then add an edge (never a window with four voters and one of them down).
 
 **STATUS reply** (`RESULT.data`): `{node_id, role, term, leader, commit, applied, last_index, load, ready, voters,
 learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>,

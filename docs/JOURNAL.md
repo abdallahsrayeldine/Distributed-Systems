@@ -439,3 +439,17 @@ and keeps writing; the checker passes over the data directories. Replacing a dea
 documented as remove first, then add, so there is never a window with four voters and one of them
 down. A full test run also exposed a shutdown race in the transport (ISSUE-431).
 
+A second review, before pushing, found two gaps the static-peer scenarios could not show. With a
+name server, the voters are "the first `expected_voters` voter records", and those records follow
+membership. A restarted removed voter registered as a voter again and, once a promoted `e1` sorted
+first, found itself outside the first three and refused to start; a restarted promoted edge
+registered as an edge for a moment. A node now reads the newest `CONFIG` in its own log before it
+registers, takes its role from it and starts from its saved start-up set without waiting for the
+voter count; `bootstrap.json` keeps the set the cluster began with. A name-server scenario removes
+n3, promotes e1, restarts both and starts a fresh edge (red before the fix with the exact error).
+The autoscaler took every learner for an edge, so it could have stopped the removed voter n3, and
+it could have given a new edge the id of the promoted e1; it now manages only `eN` learners and
+counts voters' ids as taken (unit tests, red first). Plain removal (3 -> 2 voters) leaves a fresh
+edge waiting for three voter records; the documented way to replace a voter (remove, then add)
+ends with three.
+

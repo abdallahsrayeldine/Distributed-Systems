@@ -21,7 +21,7 @@ Values marked *tunable* live in config, never in code.
 |---|---|---|
 | MAC | HMAC-SHA256 with one cluster key over the canonical JSON of the message (sorted keys, no `auth`) and `auth.ts`; carried as `auth = {"ts": ms, "mac": hex}` | D35, problem #23 |
 | Key | 32 random bytes, hex, in `deploy/generated/cluster.key` on the laptop (git-ignored, created once by `tools/deploy.py files`, mode 600) and `~/bidraft/conf/cluster.key` on each machine (mode 600 before the copy); node configs carry only the path `cluster_key_file`, cluster.json carries `key_file` | D35 |
-| Checked types | Raft (REQUEST_VOTE, VOTE, APPEND_ENTRIES, APPEND_REPLY), FETCH, READ_INDEX, FAULT, name-server REGISTER/HEARTBEAT, launcher SPAWN/KILL/RESTART/START_EDGE/STOP_EDGE/LIST; user messages (writes, QUERY, SUBSCRIBE, STATUS, METRICS, LOG_TAIL, LOOKUP) stay open | D35 |
+| Checked types | Raft (REQUEST_VOTE, VOTE, APPEND_ENTRIES, APPEND_REPLY), FETCH, READ_INDEX, FAULT, ADD_VOTER, REMOVE_VOTER (S28), name-server REGISTER/HEARTBEAT, launcher SPAWN/KILL/RESTART/START_EDGE/STOP_EDGE/LIST; user messages (writes, QUERY, SUBSCRIBE, STATUS, METRICS, LOG_TAIL, LOOKUP) stay open | D35 |
 | Refusal | Raft messages without a valid MAC are dropped silently; other checked types get RESULT `UNAUTHENTICATED`; counted in `stats["unauthenticated"]` | D35 |
 | Replay window | a MAC is valid for 30 s either side of the receiver's clock; a message captured and resent within 30 s is accepted (Raft and FAULT tolerate duplicates) | D35 |
 | Replies | servers with a key sign every reply and feed event; clients with a key drop replies without a valid MAC | D35 |
@@ -53,7 +53,7 @@ Values marked *tunable* live in config, never in code.
 | Local load balancer | no balancer process: `LOOKUP` with the client's `zone` gives priority 0 to nodes there and 1 to the rest; weight = round(100 * 10 / (10 + load)), at least 1, load (watchers + writes in flight) from each `HEARTBEAT`; clients order by RFC 2782 (lowest priority, weighted random) for reads, watchers and the first write attempt (writes then follow `NOT_LEADER`). CLI `--zone`, loadgen `watch --srv [--zone]`; without an answering name server (1 s timeout) the `cluster.json` order is used | D35, S25 |
 | TTL | at most 60 s | Plan 4 |
 | Heartbeat | every few seconds (default 5 s, *tunable*); removed after 3 missed | Plan 4 |
-| Bootstrap | wait until 3 voters are listed, then start Raft | Plan 4 |
+| Bootstrap | wait until 3 voters are listed, then start Raft; a node whose log holds a `CONFIG` entry (S28) registers with the role that entry gives it and starts from its saved start-up set without waiting; a fresh edge still waits for `expected_voters` voter records, so a plain removal (3 -> 2 voters) leaves new edges waiting until a voter is added (replace = remove, then add) | Plan 4; D35, S28 |
 | Leader lookup | not provided; followers answer `NOT_LEADER` + leader address | Plan 4 |
 
 ## Auction rules
@@ -78,6 +78,7 @@ Values marked *tunable* live in config, never in code.
 | Events | only committed entries; every node emits EVENT with log index | Plan 5.2 |
 | Edge replication | edges pull committed entries from a voter (same zone first) with long-polling `FETCH` (wait 500 ms, voter caps at 2 s); the leader sends them nothing; consistency check on `prev_index`/`prev_term`, `FETCH_CONFLICT` makes the edge drop its last entry | D35, S26, V15 |
 | Autoscaler | leader starts an edge node after load stays high 20 s, stops one when low | Plan 5.5 |
+| Autoscaler edge pool | only learners with an `eN` id; a voter removed by a membership change is a learner but never started or stopped by the autoscaler, and a promoted edge keeps its id taken (S28) | D35, S28 |
 | Autoscaler defaults | high 50 (watchers + writes in flight on the busiest voter), low 5, sustain 20 s, cooldown 20 s, at most 3 edges, edge `eN` on port base+N, newest edge stopped first | D30 |
 | Edge load for the autoscaler | from the `FETCH` the leader served (10 s), else the name-server record; unknown = busy (an edge is never stopped on a missing figure) | D35, S26 |
 | Load report | carried in APPEND_REPLY | Plan 7 |
