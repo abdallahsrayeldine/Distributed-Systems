@@ -185,6 +185,9 @@ class RaftNode:
     def receive(self, src: str, msg: dict, now_ms: int) -> None
     def propose(self, type: str, data: dict, req_id: str, now_ms: int) -> int | None
         # leader only: appends an entry with ts = max(now_ms, last_log_ts), returns its index; None if not leader
+    def propose_many(self, items: Sequence[tuple[str, dict, str]], now_ms: int) -> list[int] | None
+        # group commit (D35, S24): several (type, data, req_id) entries, one storage append (one fsync),
+        # one APPEND_ENTRIES round, the same ts for all; their indexes, or None if not leader
     def add_learner(self, node_id: str) -> None / remove_learner(self, node_id: str) -> None   # edge nodes (not logged)
     # read-only state: role, term, leader_id, commit_index, last_applied, last_index, last_term,
     # entry(i) -> LogEntry | None, entries_from(i, n), status() -> dict (role, term, leader, commit, applied,
@@ -282,6 +285,15 @@ election_timeout_max_ms), `tick_ms` (default 10).
   if leadership is lost first, answer `NOT_LEADER`; after 5 s without commit answer `RESULT {ok:false, code:"TIMEOUT"}`
   (the client resends the same `req_id`, which is safe). A leader that has not yet committed an entry of its own term
   answers `NOT_READY`-flavoured `NOT_LEADER` so clients retry.
+- Early reject (D35, S24): before proposing (leader) or forwarding (edge), `state.early_reject(type, msg)`
+  refuses a `PLACE_BID` that applying would certainly refuse, judged on the node's applied state, which
+  may lag but only in the bidder's favour: `AUCTION_CLOSED` (a closed auction never reopens),
+  `SELLER_CANNOT_BID`, or `BID_TOO_LOW` for a non-leader below `price + increment` (`start_price` before
+  the first bid; an open auction's price never falls). Same codes and checking order as `apply`; the
+  `RESULT` has no `index` and nothing is stored, so a resend is judged again. Malformed bids, the
+  current leader's bids and unknown auctions still go through the log.
+- Group commit (D35, S24): the leader queues the writes that arrive in one event-loop turn and proposes
+  them with one `propose_many`; a second copy of a queued `req_id` shares the first one's entry.
 - Entry mapping: `CREATE_AUCTION` -> entry `CREATE_AUCTION` (adds the node's default `increment` when absent);
   `DEPOSIT` -> `DEPOSIT`; `PLACE_BID` with `amount` -> `BID`, with `max` -> `MAX_BID`.
 

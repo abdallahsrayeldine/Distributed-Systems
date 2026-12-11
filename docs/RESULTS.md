@@ -26,8 +26,9 @@ Reading: before the fix, more writers made things worse (the leader resent every
 entry, ISSUE-402). After it, throughput peaks near 230 bids/s at two workers and holds about
 190-200 bids/s up to 64 workers, with latency growing linearly (a queue in front of one leader).
 The plateau is most likely the leader's serial work per entry (one fsync and one JSON round per
-entry); group commit (batching several proposals per fsync) is the obvious next step and is
-listed as P2, not done. A single bid takes about 6 ms end to end, with a majority of three
+entry); group commit (batching several proposals per fsync) is the obvious next step and was
+listed as P2, not done (implemented in S24, D35; to be re-measured in S29, the numbers here are
+from before). A single bid takes about 6 ms end to end, with a majority of three
 machines and a disk flush in the path.
 
 ## 2. Live-feed fan-out, with and without edge nodes

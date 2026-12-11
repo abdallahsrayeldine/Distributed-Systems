@@ -70,6 +70,7 @@ _STAT_KEYS = (
     "ticks", "messages_sent", "messages_received", "prevotes_started", "prevotes_granted",
     "prevotes_denied", "elections_started", "votes_granted", "votes_denied", "leaders_elected",
     "step_downs", "check_quorum_step_downs", "clock_denials", "clock_step_downs", "proposals",
+    "group_commits",
     "appends_sent", "appends_received",
     "appends_rejected", "entries_appended", "entries_truncated", "entries_applied",
     "commit_advances",
@@ -281,15 +282,33 @@ class RaftNode:
         ``ts = max(now_ms, last_log_ts)`` keeps log time monotone even if this leader's clock is
         behind the previous leader's (decision D25).
         """
+        indexes = self.propose_many([(type, data, req_id)], now_ms)
+        return None if indexes is None else indexes[0]
+
+    def propose_many(self, items: Sequence[tuple[str, dict[str, Any], str]],
+                     now_ms: int) -> list[int] | None:
+        """Group commit (D35, S24): append several ``(type, data, req_id)`` entries with **one**
+        durable write and one round of APPEND_ENTRIES. All get the same monotone ``ts``.
+        Returns their indexes, or ``None`` if this node is not the leader."""
         if self.role is not Role.LEADER or not self._started:
             return None
+        if not items:
+            return []
         self._now = now_ms
-        self.stats["proposals"] += 1
-        index = self._append_local(type, data, req_id, now_ms)
+        ts = max(now_ms, self._log.last_ts)
+        first = self.last_index + 1
+        entries = [LogEntry(index=first + k, term=self.term, type=t, ts=ts, req_id=r,
+                            data=dict(d)) for k, (t, d, r) in enumerate(items)]
+        self._storage.append(entries)              # one fsync for the whole batch
+        for e in entries:
+            self._log.append(e)
+        self.stats["proposals"] += len(entries)
+        self.stats["entries_appended"] += len(entries)
+        self.stats["group_commits"] += 1
         self._advance_commit(now_ms)  # single-voter cluster commits immediately
         for p in self._peers():
             self._send_append(p, now_ms)
-        return index
+        return [e.index for e in entries]
 
     # ------------------------------------------------------------------ ReadIndex (D35, S23)
     def heartbeat_now(self, now_ms: int) -> None:

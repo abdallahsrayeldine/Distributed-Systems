@@ -7,7 +7,7 @@ Spec: `docs/CONTRACTS.md` section 8.
 |---|---|
 | `config.py` | `NodeConfig`: id, role, host/port, `data_dir`, `name_server` or static `peers`, `expected_voters`, Raft timers. Unknown keys are an error |
 | `node.py` | `Node`: owns the clock and event loop; bootstrap (name server or static peers), Raft tick loop, request handlers (QUERY, fresh QUERY and READ_INDEX via ReadIndex (D35), SUBSCRIBE, STATUS, LOG_TAIL, METRICS), metrics, name-server refresh (and `learn_lookup`: edge nodes that left the name server stop being learners, ISSUE-414). A voter set that worked is saved as `bootstrap.json` in the data directory and used if the name server is down at start, but only if its size equals `expected_voters` (ISSUE-401, ISSUE-412) |
-| `gateway.py` | `Gateway`: write path. `NOT_LEADER` from followers, forwarding on edge nodes, idempotent replay, propose and wait for commit, `TIMEOUT` after 5 s |
+| `gateway.py` | `Gateway`: write path. `NOT_LEADER` from followers, forwarding on edge nodes, idempotent replay, early reject of hopeless bids (D35), group commit of the writes of one event-loop turn (`propose_many`, D35), wait for commit, `TIMEOUT` after 5 s |
 | `duties.py` | `LeaderDuties`: the leader proposes `CLOSE` at the deadline and `SETTLE` after it, with deterministic ids |
 | `autoscaler.py` | `Autoscaler`: pure policy (sustained high load starts an edge node, sustained quiet stops the newest), `AutoscaleConfig` |
 | `feed.py` | `Feed`: buffers committed events, replays from `since`, one bounded queue per watcher |

@@ -10,7 +10,7 @@ decisions D09, D15, D25, deviations V07 (anti-sniping derived inside the bid) an
 ## Files
 | File | Role |
 |---|---|
-| `state.py` | `AuctionState`: `apply`, queries (`auctions_due`, `pending_settlements`, `get_auction`, `list_auctions`, `balance`), canonical `to_dict()` / `digest()` |
+| `state.py` | `AuctionState`: `apply`, queries (`auctions_due`, `pending_settlements`, `get_auction`, `list_auctions`, `balance`, `stored_result`), the gateway's read-only `early_reject` (D35, S24), canonical `to_dict()` / `digest()` |
 | `model.py` | `Auction` and `Bid` dataclasses, status and bid-kind constants, `ANTI_SNIPE_WINDOW_MS` |
 | `proxy.py` | Pure bid acceptance and pricing: `evaluate_bid`, `min_next_bid` |
 | `settle.py` | Candidate order, settlement price per attempt, money transfer |
@@ -38,6 +38,10 @@ dict with `type`, `index` (log index) and `ts` (entry time) plus the fields list
   refused `STALE_REQUEST` and not applied. Sessions idle for 24 h of log time are forgotten (from
   `entry.ts`, so every replica forgets the same ones). `to_dict()` lists `sessions` only when there
   are any, so a state without sessions has the same digest as before.
+* Early reject (D35, S24): `early_reject(type, msg)` is read-only and used by the gateway before
+  the log. It refuses a `PLACE_BID` only when applying it would certainly be refused, on any
+  replica's (possibly lagging) state: closed auction, the seller bidding, or a non-leader below
+  `price + increment`. It follows `_apply_bid`'s order, so before the deadline the code matches.
 * Reserved ids: a `req_id` starting `close:` is accepted only on a `CLOSE` entry and one starting
   `settle:` only on a `SETTLE` entry; on any other type the entry is rejected `INVALID` and **not
   stored** (ISSUE-101). Otherwise a client reusing `close:a1` would make the leader's real CLOSE a

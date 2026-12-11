@@ -24,6 +24,7 @@ Values marked *tunable* live in config, never in code.
 | Election timeout | random 500-1000 ms, *tunable* | Plan 5.1 |
 | Clock bound | `max_clock_skew_ms` 1000, *tunable* (0 = off): voters refuse a candidate whose clock is further away; a leader steps down when fewer than a majority of voters (itself included) are within it; offsets from `APPEND_REPLY` (`clock_ms`, Cristian) | D35, S21 |
 | Persistence | term, vote and log written to disk before replying | Plan 5.1, Raft paper Fig. 2 |
+| Group commit | the leader proposes all writes that arrive in one event-loop turn as one batch: one fsync, one APPEND_ENTRIES round, the same `ts`; followers already fsync once per APPEND_ENTRIES | D35, S24 |
 | Votes | one per term, only for an up-to-date candidate | Plan 5.1 |
 | New leader | appends a no-op entry first; commits only current-term entries by counting replicas (Raft 5.4.2) | Plan 5.1 |
 | Log compaction | none | Plan 5.1 |
@@ -81,6 +82,7 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 - Config: JSON per node (`bidraft/node/config.py`); identity from `id`, never the hostname. Defaults: tick 10 ms, commit timeout 5 s, name-server heartbeat 2 s, `bootstrap_wait_s` 3 s, increment 1.
 - Files in `data_dir`: `meta.json`, `log.jsonl` (Raft), `events.jsonl` (structured log with `commit` lines), `bootstrap.json` (voter set and peer addresses of the last successful join).
 - Voter set = the first `expected_voters` ids registered as `voter` (sorted), identical on every node.
+- Early reject (D35, S24): the leader, and an edge before forwarding, refuse a bid on a closed auction, from the seller, or (non-leader) below price + increment, without a log entry (no `index` in the reply; stat `early_rejects`).
 - Leader duties run every 50 ms; a CLOSE/SETTLE proposal is not repeated for 2 s.
 - QUERY `what`: `auctions`, `auction`, `balance`, `balances`, `digest` (all answered from the node's applied state, with `applied`).
 - Read levels (D35, S23): default = fast, from the node's applied state, may be stale; `fresh: true` = ReadIndex (leader-confirmed read index, one heartbeat round; followers and edges ask with `READ_INDEX`), linearizable, `UNAVAILABLE` if no leader can confirm or the node cannot catch up within `commit_timeout_s`. CLI `--fresh`.
@@ -90,7 +92,7 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 |---|---|
 | Bid load | closed loop: each worker sends one bid and waits for the answer; amounts only rise; auctions last one hour so no deadline or anti-sniping interferes |
 | Latency | client-side, from send to final RESULT, includes redirects and retries; nearest-rank p50/p95/max (ISSUE-308) |
-| Throughput | committed bids per second (accepted + rejected, both go through Raft) and accepted bids per second |
+| Throughput | committed bids per second (replies with a log index: accepted + rejected by the state machine) and accepted bids per second; since S24 bids refused by the gateway before the log are counted as `early_rejected`, and `logged_latency_ms` covers only replies with a log index |
 | Fan-out | sender and watchers share one process, so event latency (send to BID event received) needs no clock sync |
 | Failover | outage = kill to first acknowledged probe write started after the kill; also the new leader's own `failover_ms` from METRICS |
 

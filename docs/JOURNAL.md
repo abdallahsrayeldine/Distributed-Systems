@@ -286,3 +286,23 @@ message and answer locally. A real-cluster scenario shows the point: a follower 
 replication answers a fast read with a balance of 0 but refuses the fresh read, and a leader cut off
 from everyone refuses a fresh read instead of serving its old state. The CLI has `--fresh`; client
 reads no longer use session sequence numbers.
+
+## 2026-12-11: S24 group commit and early reject
+The leader used to write and fsync every proposal on its own, which RESULTS section 1 names as the
+likely plateau near 200 bids/s. Now the gateway queues the writes that arrive in one event-loop turn
+and hands them to the new `RaftNode.propose_many`: one storage append (one fsync), one
+APPEND_ENTRIES round, one `ts` for the batch. Followers already fsynced once per APPEND_ENTRIES.
+A copy of a request id already in the queue shares the first one's entry, and the index is recorded
+when the batch is proposed, not when the writer resumes, so a resend in between does not propose
+it again. Early reject: a bid on a closed auction, from the seller, or (from anyone but the current
+leader) below price + increment is refused at the leader, or at an edge before forwarding, without
+a log entry. It is safe on lagging state because those conditions only get worse, and a randomized
+test checks it against `apply` on the current state (same code) and on older copies (still refused).
+On a localhost cluster twelve concurrent bidders already give fewer group commits than proposals;
+the throughput effect is measured on svm in S29 (E4), so RESULTS keeps the old numbers until then.
+A review before pushing found three gaps, now closed with tests: a failed batch write (full disk)
+now reaches every writer instead of leaving them waiting forever; a writer cancelled while it
+shares a batched id with a resend no longer cancels the resend (`asyncio.shield`); and the edge
+path had no test. The load generator now reports early rejects apart (`early_rejected`) and gives
+`logged_latency_ms` for replies with a log index, so E4 measures group commit without the cheap
+refusals mixed in. The checker needed no change: it records only accepted writes with an index.

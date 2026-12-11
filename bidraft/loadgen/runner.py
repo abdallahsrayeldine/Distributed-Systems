@@ -7,7 +7,10 @@ with growing concurrency to show where latency starts to climb.
 
 Each worker owns a user `u<i>` and bids on `auctions[i % len(auctions)]` with amounts that only
 rise, in ranges that do not overlap between workers; with fewer auctions than workers some bids are
-rejected as too low, which still exercises the whole commit path and is counted separately.
+rejected as too low and counted separately. Since S24 (D35) the gateway refuses such a bid before
+the log (early reject: no index, no fsync, no consensus round), so those replies are reported as
+`early_rejected` and kept out of `logged_latency_ms`, which covers only replies with a log index;
+`latency_ms` still covers every reply.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from bidraft.cli.cluster import Cluster
 from bidraft.loadgen.stats import summarize
 
 LONG_AUCTION_MS = 3_600_000   # one hour: the run never reaches a deadline
+EARLY_CODES = frozenset({"BID_TOO_LOW", "AUCTION_CLOSED", "SELLER_CANNOT_BID"})
 
 
 async def create_auctions(cluster: Cluster, count: int, prefix: str = "lg",
@@ -60,7 +64,9 @@ async def run_bids(
     """
     ids = auctions or await create_auctions(cluster, max(1, workers), prefix, entry)
     latencies: list[float] = []
+    logged: list[float] = []                    # latencies of replies with a log index
     codes: Counter[str] = Counter()
+    early = 0                                   # refused by the gateway before the log (S24)
     sent_total = 0
     committed = 0                               # replies that carry a log index
     end = time.monotonic() + duration_s
@@ -68,7 +74,7 @@ async def run_bids(
                for w in range(workers)]
 
     async def worker(w: int) -> None:
-        nonlocal sent_total, committed
+        nonlocal sent_total, committed, early
         client, user = clients[w], "%s-u%d" % (prefix, w)
         auction = ids[w % len(ids)]
         amount = 100 + w * 1_000_000
@@ -80,10 +86,14 @@ async def run_bids(
             sent_total += 1
             reply = await client.write("PLACE_BID", deadline_s=10.0, auction_id=auction,
                                        user=user, amount=amount)
-            latencies.append((time.monotonic() - t0) * 1000)
+            took = (time.monotonic() - t0) * 1000
+            latencies.append(took)
             codes["OK" if reply.get("ok") else str(reply.get("code"))] += 1
             if reply.get("index") is not None:   # accepted, or refused by the state machine
                 committed += 1                   # (timeouts and UNAVAILABLE have no index)
+                logged.append(took)
+            elif not reply.get("ok") and reply.get("code") in EARLY_CODES:
+                early += 1
 
     started = time.monotonic()
     try:
@@ -97,7 +107,8 @@ async def run_bids(
             "duration_s": round(elapsed, 2), "sent": sent_total,
             "committed_per_s": round(committed / elapsed, 1),
             "accepted_per_s": round(accepted / elapsed, 1), "codes": dict(codes),
-            "latency_ms": summarize(latencies)}
+            "early_rejected": early, "latency_ms": summarize(latencies),
+            "logged_latency_ms": summarize(logged)}
 
 
 async def sweep(cluster: Cluster, levels: list[int], duration_s: float,
