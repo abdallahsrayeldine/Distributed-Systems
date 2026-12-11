@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -166,3 +167,66 @@ def test_deploy_refuses_a_bad_layout_and_warns_for_four_voters(capsys) -> None:
     two = (Machine("a", "10.0.0.1", 0, "n1"), Machine("b", "10.0.0.2", 1, "n2"))
     with pytest.raises(SystemExit):
         check_zones(DeployPlan(machines=two, voters=3))
+
+
+def test_every_process_gets_the_cluster_key_path_but_never_the_key() -> None:
+    from bidraft.deploy.plan import KEY_FILE
+    plan = DeployPlan()
+    for m in plan.machines:
+        for name, content in plan.files_for(m).items():
+            text = json.dumps(content)
+            if name.endswith(".json") and name.startswith(("n", "edge")):
+                assert NodeConfig.from_dict(content).cluster_key_file == KEY_FILE, name
+        ns = plan.launcher_config(m)["nodes"].get("ns")
+        if ns is not None:
+            assert ns["argv"][-2:] == ["--key-file", KEY_FILE]
+        assert not re.search(r"[0-9a-f]{32}", text)      # no key material in any file
+    assert plan.cluster_json()["key_file"] == "cluster.key"
+    assert plan.cluster_json(tunnels=False)["key_file"] == "cluster.key"
+
+
+def test_deploy_signs_launcher_commands_and_starts_launchers_with_the_key() -> None:
+    import shlex
+
+    from tools.deploy import START_LAUNCHER, ctl
+    words = shlex.split(ctl(DeployPlan(), "spawn", "n1"))
+    assert words[words.index("--key-file") + 1] == "conf/cluster.key"
+    assert "--key-file conf/cluster.key" in START_LAUNCHER
+
+
+def test_cluster_file_key_paths_are_relative_to_the_file(tmp_path: Path) -> None:
+    from bidraft.transport.auth import write_key
+    write_key(tmp_path / "cluster.key")
+    (tmp_path / "cluster.json").write_text(json.dumps(
+        {"nodes": {"n1": {"host": "h", "port": 1}}, "key_file": "cluster.key"}),
+        encoding="utf-8")
+    c = Cluster.load(tmp_path / "cluster.json")
+    assert Path(c.key_file or "") == tmp_path / "cluster.key"
+    assert c.authenticator() is not None
+    (tmp_path / "plain.json").write_text(json.dumps({"nodes": {}}), encoding="utf-8")
+    assert Cluster.load(tmp_path / "plain.json").authenticator() is None
+
+
+class FakeRunner:
+    """Answers LIST like a launcher from before S27: only unsigned calls get a reply."""
+
+    def __init__(self) -> None:
+        """No commands yet."""
+        self.scripts: list[str] = []
+
+    def remote(self, m: Any, script: str, check: bool = True) -> str:
+        """Record the command; reply to unsigned LIST only."""
+        self.scripts.append(script)
+        if script.endswith(" list") and "--key-file" not in script:
+            return json.dumps({"ok": True, "data": {"nodes": [{"node_id": "n1"}]}})
+        return "Traceback: TimeoutError"
+
+
+def test_down_stops_a_launcher_from_before_s27_without_the_key() -> None:
+    from tools.deploy import cmd_down
+    plan = DeployPlan()
+    r = FakeRunner()
+    cmd_down(plan, r)                                     # type: ignore[arg-type]
+    kills = [s for s in r.scripts if "launcher.ctl" in s and " kill " in s]
+    assert len(kills) == len(plan.machines)
+    assert all("--key-file" not in s and s.endswith("kill n1") for s in kills)

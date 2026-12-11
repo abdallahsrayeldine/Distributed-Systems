@@ -360,3 +360,42 @@ status, so edges would have looked permanently behind; the leader now lists only
 replicates to, and an edge's STATUS says which voter it fetches from. Latency trade-off, stated in
 RESULTS: a follower learns of a commit one append later, so an edge fetching from a follower trails
 by up to one heartbeat when the cluster is idle; the old fan-out numbers were measured with push.
+
+## 2026-12-11: S27 message authentication and log-tail redaction
+Problem #23: anyone who could reach a port could send Raft messages, `FAULT` rules or launcher
+`KILL`s. Now every node, name-server and launcher process can hold one cluster key, and every
+message carries an HMAC-SHA256 over its canonical JSON and a timestamp. Node-to-node and control
+types (Raft, FETCH, READ_INDEX, FAULT, REGISTER, HEARTBEAT, launcher commands) need a valid MAC,
+checked before the fault layer and the handler. User messages stay open, because the plan has no
+user accounts. The 30 s timestamp window stops a captured message from being replayed later, but
+not within those 30 s; Raft and FAULT tolerate duplicates, so the window is not tighter. There is
+no encryption, and a node holding the key is trusted (Byzantine faults are out of scope). The
+report states both.
+
+The key is generated once by `deploy.py files` into `deploy/generated/cluster.key`. That folder is
+git-ignored (the plan row said "outside the repository"; inside an ignored folder needs no write
+outside the repo and is never committed). `sync` copies the key with mode 600; the file is
+created with that mode before the copy, so it is never readable by others on the shared machines.
+Configs carry only the path. Servers also sign their replies, and a client with the key drops
+unsigned ones, so the laptop tools (dashboard, demo, load generator) read `key_file` from
+cluster.json and sign through `UserClient`. A launcher started before this change has no key and
+answers unsigned, which a signed `ctl` call drops, so `deploy.py down` falls back to unsigned calls
+for such a launcher (tested with a fake runner). `sign` sends the JSON round trip of the message,
+so dicts keyed by numbers verify on the other side; a keyed client is tested against every reply
+type (STATUS, METRICS, fast and fresh QUERY, feed events, writes through an edge).
+
+Problem #5, built part: the admin log tail showed every proxy maximum. A node now replaces it with
+`"hidden"` unless the request asks with `show_secrets` and, on a keyed cluster, is signed. The
+dashboard asks only when started with `--show-secrets`, and the note under the table says which
+view is shown. Every replica still holds the plaintext maximum (needed to compute prices
+deterministically); the report keeps that as a stated trust assumption about the operator.
+
+Tests: unit tests of signing (tamper, other key, age window, key files), transport tests (unsigned
+FAULT refused, unsigned Raft dropped, user messages open, a client with the key drops unsigned
+replies), naming and launcher tests with a key, deploy-plan tests (path in every config, no key
+material) and scenarios. In the keyed-cluster scenario users write without a key, an edge pulls
+over signed FETCH, FAULT without the key is refused, and the log tail is redacted unless a signed
+request asks. A node with another key never commits anything and never disturbs the leader's term.
+
+The first CI run failed on 3.10 only (ISSUE-430): three new tests caught the builtin `TimeoutError`,
+which on 3.10 is not `asyncio.TimeoutError`. A hygiene test now rejects that pattern everywhere.

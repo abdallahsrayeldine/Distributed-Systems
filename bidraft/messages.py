@@ -187,7 +187,10 @@ SPECS: list[MessageSpec] = [
         ("action",),
         _ex("FAULT", "dashboard", "dash-2", action="partition", targets=["n1"])),
     MessageSpec(
-        "LOG_TAIL", OPS, "dashboard", "any node", "The last `n` committed log entries.",
+        "LOG_TAIL", OPS, "dashboard", "any node",
+        "The last `n` committed log entries. The maximum of a MAX_BID shows as \"hidden\" "
+        "unless `show_secrets` is true (and, on a cluster with a key, the request is signed; "
+        "D35). The reply says `redacted`.",
         (),
         _ex("LOG_TAIL", "dashboard", "dash-3", n=20), added="V08"),
     MessageSpec(

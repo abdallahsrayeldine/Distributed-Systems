@@ -504,3 +504,21 @@ def test_garbage_to_every_endpoint_never_takes_the_server_down() -> None:
             assert dash.server.stats["handler_errors"] == 0
 
         run(fake, body)
+
+
+def test_the_log_tail_asks_for_secrets_only_with_show_secrets() -> None:
+    with FakeCluster() as fake:
+        async def body(dash: Dashboard) -> None:
+            assert (await http(dash.port, "GET", "/api/log_tail?node=n2&n=3")).status == 200
+            asked = [m for m in fake.nodes["n2"].requests if m["type"] == "LOG_TAIL"]
+            assert asked and all("show_secrets" not in m for m in asked)
+
+        run(fake, body)
+
+    with FakeCluster() as fake:
+        async def body_secrets(dash: Dashboard) -> None:
+            assert (await http(dash.port, "GET", "/api/log_tail?node=n2&n=3")).status == 200
+            asked = [m for m in fake.nodes["n2"].requests if m["type"] == "LOG_TAIL"]
+            assert asked and all(m.get("show_secrets") is True for m in asked)
+
+        run(fake, body_secrets, show_secrets=True)

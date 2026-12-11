@@ -9,13 +9,14 @@ import json
 import sys
 from typing import Any
 
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.client import PeerClient
 
 
 async def call(host: str, port: int, message: dict[str, Any],
-               timeout_s: float = 15.0) -> dict[str, Any]:
-    """Send one launcher message and return the reply."""
-    client = PeerClient(lambda dst: (host, port), "ctl")
+               timeout_s: float = 15.0, auth: Authenticator | None = None) -> dict[str, Any]:
+    """Send one launcher message (signed with `auth` if given) and return the reply."""
+    client = PeerClient(lambda dst: (host, port), "ctl", auth=auth)
     try:
         msg = {"from": "ctl", "req_id": "ctl-1", **message}
         return await client.request("launcher", msg, timeout_s)
@@ -39,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="BidRaft launcher control")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=47003)
+    p.add_argument("--key-file", default=None, help="cluster key file (D35): sign the command")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     for name in ("spawn", "restart", "stop-edge"):
@@ -57,7 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "stop-edge":
         args.cmd = "stop_edge"
-    reply = asyncio.run(call(args.host, args.port, build_message(args)))
+    reply = asyncio.run(call(args.host, args.port, build_message(args),
+                             auth=Authenticator.from_file(args.key_file)))
     print(json.dumps(reply))
     return 0 if reply.get("ok") else 1
 

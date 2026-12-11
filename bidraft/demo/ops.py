@@ -23,7 +23,8 @@ class LauncherOps:
         """`ns_machine` names the launcher that runs the name server (default: the first)."""
         self.cluster = cluster
         self.ns_machine = ns_machine or next(iter(cluster.launchers), "")
-        self._client = PeerClient(lambda name: cluster.launcher_addr(name), "demo")
+        self._client = PeerClient(lambda name: cluster.launcher_addr(name), "demo",
+                                  auth=cluster.authenticator())
 
     async def _call(self, machine: str, message: dict[str, Any]) -> dict[str, Any]:
         """One launcher request; raises AssertionError when the launcher refuses."""

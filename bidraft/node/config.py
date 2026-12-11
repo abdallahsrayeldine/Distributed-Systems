@@ -45,6 +45,7 @@ class NodeConfig:
     seed: int | None = None
     autoscale: dict[str, Any] = field(default_factory=dict)
     zone: str = ""                   # failure domain label (D35, S25): one svm machine per zone
+    cluster_key_file: str = ""       # HMAC key file (D35, S27); empty: messages are not signed
 
     def __post_init__(self) -> None:
         """Reject configurations that can never work."""
@@ -60,6 +61,8 @@ class NodeConfig:
             raise ValueError("tick_ms must be >= 1")
         if not isinstance(self.zone, str):
             raise ValueError("zone must be a string")
+        if not isinstance(self.cluster_key_file, str):
+            raise ValueError("cluster_key_file must be a string (a path)")
         AutoscaleConfig.from_dict(self.autoscale)   # fail early on a bad autoscale section
 
     @property

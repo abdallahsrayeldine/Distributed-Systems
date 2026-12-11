@@ -12,6 +12,7 @@ from typing import Any
 
 from bidraft import messages
 from bidraft.naming.registry import Registry
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.server import MessageServer, Reply
 
 Logger = Callable[..., None]
@@ -22,14 +23,16 @@ class NameServer:
 
     def __init__(self, host: str = "0.0.0.0", port: int = 47002, *,
                  heartbeat_interval_s: float = 5.0, logger: Logger | None = None,
-                 clock_ms: Callable[[], int] | None = None, node_id: str = "ns") -> None:
-        """`port=0` picks a free port. `clock_ms` is injectable for tests."""
+                 clock_ms: Callable[[], int] | None = None, node_id: str = "ns",
+                 auth: Authenticator | None = None) -> None:
+        """`port=0` picks a free port. `clock_ms` is injectable for tests. With `auth`, REGISTER
+        and HEARTBEAT need the cluster key (D35, S27); LOOKUP stays open to users."""
         self.node_id = node_id
         self.registry = Registry(heartbeat_interval_s)
         self._clock = clock_ms or (lambda: int(time.monotonic() * 1000))
         self._logger = logger
         self._seq = 0
-        self._server = MessageServer(host, port, self._handle, logger=logger)
+        self._server = MessageServer(host, port, self._handle, logger=logger, auth=auth)
         self._sweeper: asyncio.Task[None] | None = None
 
     @property
@@ -100,10 +103,11 @@ class NameServer:
             self._logger(event, **fields)
 
 
-async def run_forever(host: str, port: int, heartbeat_interval_s: float) -> None:
+async def run_forever(host: str, port: int, heartbeat_interval_s: float,
+                      auth: Authenticator | None = None) -> None:
     """Run a name server until cancelled (used by `python -m bidraft.naming`)."""
     server = NameServer(host, port, heartbeat_interval_s=heartbeat_interval_s,
-                        logger=lambda event, **f: print(event, f, flush=True))
+                        logger=lambda event, **f: print(event, f, flush=True), auth=auth)
     await server.start()
     print("name server listening on port", server.bound_port, flush=True)
     try:

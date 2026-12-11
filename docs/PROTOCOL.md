@@ -376,7 +376,7 @@ Required fields: `action`.
 ```
 
 ### LOG_TAIL (added: V08)
-The last `n` committed log entries. From **dashboard** to **any node**.
+The last `n` committed log entries. The maximum of a MAX_BID shows as "hidden" unless `show_secrets` is true (and, on a cluster with a key, the request is signed; D35). The reply says `redacted`. From **dashboard** to **any node**.
 
 ```json
 {

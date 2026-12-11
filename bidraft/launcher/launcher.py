@@ -16,6 +16,7 @@ from typing import Any
 from bidraft import messages
 from bidraft.launcher import procs
 from bidraft.launcher.procs import ProcessSpec
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.server import MessageServer, Reply
 
 NODE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
@@ -117,12 +118,13 @@ class LauncherServer:
     """Serves launcher messages over the JSON transport."""
 
     def __init__(self, launcher: Launcher, host: str = "0.0.0.0", port: int = 47003,
-                 node_id: str = "launcher") -> None:
-        """`port=0` picks a free port."""
+                 node_id: str = "launcher", auth: Authenticator | None = None) -> None:
+        """`port=0` picks a free port. With `auth` every launcher command needs the cluster key
+        (D35, S27)."""
         self.launcher = launcher
         self.node_id = node_id
         self._seq = 0
-        self._server = MessageServer(host, port, self._handle, logger=_log)
+        self._server = MessageServer(host, port, self._handle, logger=_log, auth=auth)
 
     @property
     def bound_port(self) -> int:
@@ -161,9 +163,10 @@ class LauncherServer:
                      "req_id": "%s-%d" % (self.node_id, self._seq), **body})
 
 
-async def run_forever(launcher: Launcher, host: str, port: int) -> None:
+async def run_forever(launcher: Launcher, host: str, port: int,
+                      auth: Authenticator | None = None) -> None:
     """Serve until cancelled (used by `python -m bidraft.launcher`)."""
-    server = LauncherServer(launcher, host, port)
+    server = LauncherServer(launcher, host, port, auth=auth)
     await server.start()
     print("launcher listening on port", server.bound_port, flush=True)
     try:

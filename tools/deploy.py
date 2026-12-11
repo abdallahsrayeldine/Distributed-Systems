@@ -30,12 +30,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bidraft.deploy import DeployPlan, Machine  # noqa: E402
-from bidraft.deploy.plan import LAUNCHER_PORT, zone_problems  # noqa: E402
+from bidraft.deploy.plan import KEY_FILE, LAUNCHER_PORT, zone_problems  # noqa: E402
 from bidraft.launcher.launcher import valid_node_id  # noqa: E402
+from bidraft.transport.auth import write_key  # noqa: E402
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 DEMO_AUTOSCALE = {"high": 6, "low": 1, "sustain_s": 4, "cooldown_s": 6}
 GENERATED = ROOT / "deploy" / "generated"
+KEY = GENERATED / "cluster.key"     # git-ignored; created once, never overwritten (D35, S27)
 
 
 class Runner:
@@ -65,10 +67,20 @@ class Runner:
                         check=check)
 
 
-def ctl(plan: DeployPlan, *args: str) -> str:
-    """The remote command line of the launcher control CLI."""
-    return "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s" % (
-        plan.python, LAUNCHER_PORT, " ".join(shlex.quote(a) for a in args))
+def ctl(plan: DeployPlan, *args: str, signed: bool = True) -> str:
+    """The remote command line of the launcher control CLI (signed with the cluster key unless
+    `signed=False`, used only by `down` for a launcher started before S27)."""
+    key = "--key-file %s " % KEY_FILE if signed else ""
+    return "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s%s" % (
+        plan.python, LAUNCHER_PORT, key, " ".join(shlex.quote(a) for a in args))
+
+
+def listed_names(out: str) -> list[str] | None:
+    """Node names in a launcher LIST reply printed by ctl, or None if it is not one."""
+    try:
+        return [str(n["node_id"]) for n in json.loads(out)["data"]["nodes"]]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def safe_names(names: list[str]) -> list[str]:
@@ -96,7 +108,8 @@ def cmd_files(plan: DeployPlan) -> None:
             (out / name).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
     (GENERATED / "cluster.json").write_text(json.dumps(plan.cluster_json(), indent=2) + "\n",
                                             encoding="utf-8")
-    print("wrote", GENERATED)
+    write_key(KEY)
+    print("wrote", GENERATED, "(cluster key: %s, keep it private)" % KEY.name)
 
 
 def cmd_sync(plan: DeployPlan, r: Runner) -> None:
@@ -114,6 +127,11 @@ def cmd_sync(plan: DeployPlan, r: Runner) -> None:
             r.remote(m, "tar xzf code.tar.gz -C code && rm code.tar.gz")
             for f in sorted((GENERATED / m.alias).iterdir()) if not r.dry_run else []:
                 r.run([*scp, str(f), "%s:bidraft/conf/%s" % (m.alias, f.name)])
+            # the key file exists with mode 600 before scp writes into it (never world-readable)
+            r.remote(m, "umask 077 && touch %s && chmod 600 %s" % (KEY_FILE, KEY_FILE))
+            if not r.dry_run:
+                r.run([*scp, str(KEY), "%s:bidraft/%s" % (m.alias, KEY_FILE)])
+            r.remote(m, "chmod 600 %s" % KEY_FILE)
             print("synced", m.alias)
 
 
@@ -122,7 +140,8 @@ START_LAUNCHER = (
     "if [ -f run/launcher.pid ] && grep -q bidraft.launcher /proc/$(cat run/launcher.pid)/cmdline "
     "2>/dev/null; then echo launcher-already-running; else "
     "PYTHONPATH=code setsid nohup {py} -m bidraft.launcher --config conf/launcher.json "
-    "--port {port} > run/launcher.out 2>&1 < /dev/null & echo $! > run/launcher.pid; "
+    "--port {port} --key-file " + KEY_FILE + " "
+    "> run/launcher.out 2>&1 < /dev/null & echo $! > run/launcher.pid; "
     "sleep 1; echo launcher-started; fi"
 )
 STOP_LAUNCHER = (
@@ -152,13 +171,15 @@ def cmd_status(plan: DeployPlan, r: Runner) -> None:
 def cmd_down(plan: DeployPlan, r: Runner) -> None:
     """Stop every managed process (edges included), then the launchers."""
     for m in plan.machines:
-        out = r.remote(m, ctl(plan, "list"), check=False)
-        try:
-            names = [n["node_id"] for n in json.loads(out)["data"]["nodes"]]
-        except (ValueError, KeyError):
-            names = []
-        for name in safe_names(names):
-            r.remote(m, ctl(plan, "kill", name), check=False)
+        signed = True
+        names = listed_names(r.remote(m, ctl(plan, "list"), check=False))
+        if names is None:
+            # a launcher (or ctl) from before S27 has no key: its replies are unsigned, so the
+            # signed call fails; stop it once without the key (D35)
+            signed = False
+            names = listed_names(r.remote(m, ctl(plan, "list", signed=False), check=False))
+        for name in safe_names(names or []):
+            r.remote(m, ctl(plan, "kill", name, signed=signed), check=False)
         r.remote(m, STOP_LAUNCHER, check=False)
 
 

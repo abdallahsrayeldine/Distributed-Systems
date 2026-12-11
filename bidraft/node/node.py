@@ -41,6 +41,7 @@ from bidraft.obs import NodeLog
 from bidraft.raft import FileStorage, RaftConfig, RaftNode, Role
 from bidraft.raft.rpc import RAFT_TYPES
 from bidraft.state_machine import AuctionState, Result
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.client import PeerClient
 from bidraft.transport.server import MessageServer, Reply
 
@@ -95,6 +96,7 @@ class Node:
         self.autoscale_cfg = AutoscaleConfig.from_dict(cfg.autoscale)
         self.autoscaler = Autoscaler(self.autoscale_cfg)
         self.launcher_client: PeerClient | None = None
+        self.auth: Authenticator | None = None   # cluster key (D35, S27), set in start()
         self.scale_log: list[dict[str, Any]] = []   # recent autoscaler actions (STATUS)
         self._edge_launcher: dict[str, int] = {}
         self._starting: set[str] = set()
@@ -167,9 +169,11 @@ class Node:
         self.log = NodeLog(data / "events.jsonl", cfg.id, self._context)
         # The same layer must feed the client (outgoing) and the server (incoming): ISSUE-501.
         self.faults = FaultLayer(cfg.id, self.log.log)
-        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log)
+        self.auth = Authenticator.from_file(cfg.cluster_key_file or None)
+        self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log,
+                                 auth=self.auth)
         self.server = MessageServer(cfg.bind_host, cfg.port, self._handle, faults=self.faults,
-                                    logger=self.log.log, concurrent_async=True)
+                                    logger=self.log.log, concurrent_async=True, auth=self.auth)
         await self.server.start()
         self.port = self.server.bound_port
         self.addrs[cfg.id] = (cfg.host, self.port)
@@ -183,7 +187,8 @@ class Node:
                 entry = launchers[int(dst[1:])]
                 return str(entry["host"]), int(entry["port"])
 
-            self.launcher_client = PeerClient(launcher_addr, cfg.id, None, logger=self.log.log)
+            self.launcher_client = PeerClient(launcher_addr, cfg.id, None, logger=self.log.log,
+                                              auth=self.auth)
         self._tasks.append(asyncio.ensure_future(self._tick_loop()))
         assert self.raft is not None
         if cfg.is_edge and not self.raft.config.push_to_learners:
@@ -259,7 +264,7 @@ class Node:
         cfg = self.cfg
         assert cfg.name_server is not None
         ns = NameClient(cfg.id, str(cfg.name_server["host"]), int(cfg.name_server["port"]),
-                        faults=None, logger=self.log.log if self.log else None)
+                        faults=None, logger=self.log.log if self.log else None, auth=self.auth)
         self.ns = ns
         saved = self._load_bootstrap()
         if saved is not None and len(saved["voters"]) != cfg.expected_voters:
@@ -571,7 +576,8 @@ class Node:
         elif kind == "STATUS":
             await reply(self._result(True, "OK", self.status()))
         elif kind == "LOG_TAIL":
-            await reply(self._result(True, "OK", self._log_tail(int(msg.get("n", 20) or 20))))
+            await reply(self._result(True, "OK", self._log_tail(int(msg.get("n", 20) or 20),
+                                                                self._may_show_secrets(msg))))
         elif kind == "METRICS":
             await reply(self._result(True, "OK", self.metrics()))
         else:
@@ -791,12 +797,24 @@ class Node:
             "bids_total": self.bids_total,
         }
 
-    def _log_tail(self, n: int) -> dict[str, Any]:
-        """The last `n` committed log entries."""
+    def _may_show_secrets(self, msg: dict[str, Any]) -> bool:
+        """True if a LOG_TAIL may show proxy maxima: asked for with `show_secrets`, and signed
+        with the cluster key when the node has one (D35, S27)."""
+        if msg.get("show_secrets") is not True:
+            return False
+        return self.auth is None or self.auth.verify(msg)
+
+    def _log_tail(self, n: int, show_secrets: bool = False) -> dict[str, Any]:
+        """The last `n` committed log entries; the maximum of a MAX_BID is replaced by "hidden"
+        unless `show_secrets` (problem #5: the operator view does not show it by default)."""
         assert self.raft is not None
         n = max(1, min(n, MAX_LOG_TAIL))
         commit = self.raft.commit_index
         start = max(1, commit - n + 1)
         entries = [e.to_dict() for e in self.raft.entries_from(start, n) if e.index <= commit]
-        return {"entries": entries, "commit": commit}
+        if not show_secrets:
+            for entry in entries:
+                if entry.get("type") == "MAX_BID" and isinstance(entry.get("data"), dict):
+                    entry["data"] = {**entry["data"], "max": "hidden"}
+        return {"entries": entries, "commit": commit, "redacted": not show_secrets}
 

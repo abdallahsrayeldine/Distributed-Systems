@@ -27,6 +27,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from bidraft.faults.layer import FAULT_TYPE, FaultLayer
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.framing import (
     MAX_LINE_BYTES,
     FrameTooLarge,
@@ -69,6 +70,8 @@ class Reply:
             out["type"] = "REPLY"
         if self._request.get("req_id") is not None:
             out["reply_to"] = self._request["req_id"]
+        if self._server.auth is not None:
+            out = self._server.auth.sign(out)
         faults = self._server.faults
         peer = self._request.get("from")
         if faults is not None and isinstance(peer, str):
@@ -105,6 +108,7 @@ class MessageServer:
         max_line_bytes: int = MAX_LINE_BYTES,
         concurrent_async: bool = False,
         max_inflight_per_conn: int = DEFAULT_MAX_INFLIGHT_PER_CONN,
+        auth: Authenticator | None = None,
     ) -> None:
         """Create the server (not yet listening).
 
@@ -115,6 +119,9 @@ class MessageServer:
         With `concurrent_async=True`, at most `max_inflight_per_conn` handlers of one connection
         run at once; the read loop then stops reading, so TCP back-pressure slows a flooding
         client instead of memory growing without bound.
+        `auth` (D35, S27): node and control messages (`auth.AUTH_TYPES`) need a valid MAC, a
+        request without one is refused before the fault layer and the handler, and every reply
+        is signed.
         """
         if max_inflight_per_conn < 1:
             raise ValueError("max_inflight_per_conn must be >= 1")
@@ -123,6 +130,7 @@ class MessageServer:
         self._port = port
         self._handler = handler
         self.faults = faults
+        self.auth = auth
         self._logger = logger
         self._max_line = max_line_bytes
         self._concurrent = concurrent_async
@@ -137,6 +145,7 @@ class MessageServer:
             "faulted": 0,
             "handler_errors": 0,
             "reply_errors": 0,
+            "unauthenticated": 0,
         }
 
     @property
@@ -235,6 +244,13 @@ class MessageServer:
     async def _dispatch(self, conn: _Conn, msg: dict[str, Any]) -> None:
         """Apply the fault hook, answer FAULT messages, then call the user handler."""
         reply = Reply(self, conn, msg)
+        if self.auth is not None and self.auth.required(msg) and not self.auth.verify(msg):
+            self.stats["unauthenticated"] += 1
+            self._emit("unauthenticated", msg_type=msg["type"], src=str(msg.get("from")))
+            if msg["type"] not in ("REQUEST_VOTE", "VOTE", "APPEND_ENTRIES", "APPEND_REPLY"):
+                await reply({"type": "RESULT", "from": "server", "req_id": "auth", "ok": False,
+                             "code": "UNAUTHENTICATED", "data": {}})
+            return
         if self.faults is not None:
             if msg["type"] == FAULT_TYPE:
                 await reply(self.faults.handle(msg))

@@ -7,7 +7,8 @@ Newline-delimited JSON over TCP with asyncio (plan Section 5.5, slice S1; contra
 |---|---|
 | `framing.py` | `encode_message` / `decode_line`, `MAX_LINE_BYTES` (1 MiB), `FrameTooLarge`, `MalformedMessage` |
 | `server.py` | `MessageServer(host, port, handler, *, faults, logger, max_line_bytes, concurrent_async, max_inflight_per_conn)`, `Reply` |
-| `client.py` | `PeerClient(resolve, self_id, faults, *, logger, queue_size, backoff_*...)` |
+| `client.py` | `PeerClient(resolve, self_id, faults, *, logger, queue_size, backoff_*..., auth)` |
+| `auth.py` | `Authenticator` (HMAC-SHA256 sign/verify with a 30 s window), `AUTH_TYPES`, `write_key`, `load_key` (D35, S27) |
 
 ## Behaviour
 - **Server**: `port=0` is allowed, `bound_port` gives the real one. The handler
@@ -42,6 +43,14 @@ Newline-delimited JSON over TCP with asyncio (plan Section 5.5, slice S1; contra
   `malformed_message` (also for JSON nested too deeply to parse), `oversize_line`,
   `handler_error`, `reply_error`, `sender_error`.
 - **Stats**: both classes expose `stats: dict[str, int]` counters (for STATUS/METRICS).
+
+## Authentication (D35, S27)
+With `auth=Authenticator(...)` the client signs every message and drops replies without a valid
+MAC; the server refuses node and control messages (`AUTH_TYPES`: Raft, FETCH, READ_INDEX, FAULT,
+REGISTER, HEARTBEAT, launcher commands) without one (Raft silently, others with RESULT
+`UNAUTHENTICATED`) and signs every reply. User messages stay open: users have no key. There is no
+encryption, and a node holding the key is trusted (Byzantine faults are out of scope). The key
+itself is never logged; `repr(Authenticator)` hides it.
 
 ## Messages in/out
 Any JSON object with a string `type`; the envelope (`from`, `req_id`, `reply_to`) is described

@@ -22,6 +22,11 @@ Then open `http://127.0.0.1:8080/` (auctions) and `http://127.0.0.1:8080/admin` 
 | `--data-dir` | none | directory with `<node>/events.jsonl` and `log.jsonl` for `/api/checker` |
 | `--confirmed-file` | none | JSON-lines file recording each acknowledged write (checker input) |
 | `--poll-interval` | `1.0` | seconds between polls of the nodes |
+| `--show-secrets` | off | the admin log tail shows the maxima of automatic bids (hidden otherwise, D35) |
+
+On a cluster with a key (the svm deployment), `cluster.json` names it in `key_file`; the
+dashboard then signs FAULT and launcher commands, and `--show-secrets` works (a node shows maxima
+only to a signed request). Without the key those buttons answer `UNAUTHENTICATED`.
 
 Process control (kill, restart, start) needs a `launcher` entry per machine in `cluster.json`, and
 each node may name its launcher with a `"launcher": "<name>"` field; with a single launcher it is
@@ -48,7 +53,7 @@ used for all nodes. Without launchers the buttons answer "no launcher".
 | `GET /api/state[?fresh=1]` | per-node status, leader, quorum, auctions, balances, server time |
 | `GET /api/auctions` | auction list with public data only (maximum bids hidden) |
 | `POST /api/write` | `CREATE_AUCTION`, `DEPOSIT`, `PLACE_BID` (`amount` or `max`); returns the node's RESULT |
-| `GET /api/log_tail?node=&n=` | last `n` (at most 200) raw log entries of a node (admin; shows maxima) |
+| `GET /api/log_tail?node=&n=` | last `n` (at most 200) log entries of a node (admin; maxima `"hidden"` unless `--show-secrets`; `redacted` says which) |
 | `GET /api/metrics[?fresh=1]` | METRICS of the leader plus a short history |
 | `POST /api/fault` | `drop_to`, `drop_from`, `delay_to`, `partition`, `heal`, `status`, `isolate`, `heal_all` |
 | `POST /api/proc` | `kill`, `restart`, `spawn` a node, or `list` |

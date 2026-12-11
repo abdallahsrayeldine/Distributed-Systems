@@ -3,6 +3,7 @@
 Role: carries plain message dicts between nodes, clients and the dashboard backend, and
 provides the hook points where the fault layer can drop or delay messages.
 """
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.client import PeerClient, RequestNotSent
 from bidraft.transport.framing import (
     MAX_LINE_BYTES,
@@ -14,6 +15,7 @@ from bidraft.transport.framing import (
 from bidraft.transport.server import MessageServer, Reply
 
 __all__ = [
+    "Authenticator",
     "MAX_LINE_BYTES",
     "FrameTooLarge",
     "MalformedMessage",

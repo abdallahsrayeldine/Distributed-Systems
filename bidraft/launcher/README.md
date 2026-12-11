@@ -23,6 +23,9 @@ In: `SPAWN`, `KILL`, `RESTART`, `LIST` (deviation V04), `START_EDGE`, `STOP_EDGE
 Node stdout/stderr go to `<run_dir>/<node_id>.out`, pids to `<run_dir>/<node_id>.pid`.
 
 ## Safety
+With `--key-file conf/cluster.key` (deploy passes it to the launcher and to `ctl`) every launcher
+command must carry a valid MAC (D35, S27); unsigned commands get `UNAUTHENTICATED`, so nobody
+without the key can kill or start processes.
 The pidfile records the process start time (Linux). A recycled pid is never signalled. We never
 use `pkill -f` and never `os.kill(pid, 0)` on Windows (it terminates the process there).
 
