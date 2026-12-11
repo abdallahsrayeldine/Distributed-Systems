@@ -19,6 +19,7 @@ import pytest
 
 from tests.scenarios.dashboard.stack import LiveStack
 from tests.ui.conftest import shot
+from tests.ui.text import without_times
 
 pw = pytest.importorskip("playwright.sync_api")
 expect = pw.expect
@@ -122,7 +123,8 @@ def test_user_flow_deposit_create_bid_reject_proxy_and_live_update(
     # the other watchers see it through the live feed without reloading
     expect(card(carol, aid).locator("[data-testid=price]")).to_have_text("10cr", timeout=SLOW)
     expect(carol.locator("#ticker-user")).to_contain_text("bob set an automatic bid", timeout=SLOW)
-    assert "40" not in carol.inner_text("#ticker-user")          # the maximum is never shown
+    # the maximum is never shown (times like 20:16:40 are removed first: ISSUE-429)
+    assert "40" not in without_times(carol.inner_text("#ticker-user"))
 
     # a bid below the minimum is rejected with its code
     low = bid(carol, aid, 5)

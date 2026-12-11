@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bidraft.deploy import DeployPlan, Machine  # noqa: E402
-from bidraft.deploy.plan import LAUNCHER_PORT  # noqa: E402
+from bidraft.deploy.plan import LAUNCHER_PORT, zone_problems  # noqa: E402
 from bidraft.launcher.launcher import valid_node_id  # noqa: E402
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
@@ -76,8 +76,19 @@ def safe_names(names: list[str]) -> list[str]:
     return [n for n in names if valid_node_id(n)]
 
 
+def check_zones(plan: DeployPlan) -> None:
+    """Refuse a layout where one zone holds a majority of voters; warn when losing one zone can
+    still stop the cluster (D35, S25)."""
+    errors, warnings = zone_problems(plan.voter_zones())
+    for w in warnings:
+        print("warning:", w, file=sys.stderr)
+    if errors:
+        raise SystemExit("refusing this voter layout: " + "; ".join(errors))
+
+
 def cmd_files(plan: DeployPlan) -> None:
     """Write the generated configs and cluster.json under deploy/generated/."""
+    check_zones(plan)
     for m in plan.machines:
         out = GENERATED / m.alias
         out.mkdir(parents=True, exist_ok=True)
@@ -123,6 +134,7 @@ STOP_LAUNCHER = (
 
 def cmd_up(plan: DeployPlan, r: Runner) -> None:
     """Start launchers, then the name server (svm-11) and the voters."""
+    check_zones(plan)
     for m in plan.machines:
         r.remote(m, START_LAUNCHER.format(py=plan.python, port=LAUNCHER_PORT))
     r.remote(plan.ns_machine, ctl(plan, "spawn", "ns"))

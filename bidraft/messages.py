@@ -74,21 +74,24 @@ SPECS: list[MessageSpec] = [
             clock_ms=1764684000104)),
     MessageSpec(
         "REGISTER", NAMING, "node", "name server",
-        "Register a node (SRV-style record) with the name server.",
+        "Register a node (SRV-style record) with the name server; optional `zone` is the node's "
+        "failure domain (D35).",
         ("node_id", "role", "host", "port"),
         _ex("REGISTER", "n1", "n1-1", node_id="n1", role="voter", host="128.214.11.91",
-            port=47001, ttl_s=30)),
+            port=47001, ttl_s=30, zone="svm-11")),
     MessageSpec(
         "HEARTBEAT", NAMING, "node", "name server",
-        "Keep the record alive; three missed heartbeats remove it.",
+        "Keep the record alive; three missed heartbeats remove it. Optional `load` (watchers plus "
+        "writes in flight) lowers the node's SRV weight (D35).",
         ("node_id",),
-        _ex("HEARTBEAT", "n1", "n1-2", node_id="n1")),
+        _ex("HEARTBEAT", "n1", "n1-2", node_id="n1", load=12)),
     MessageSpec(
         "LOOKUP", NAMING, "node or user", "name server",
         "Look up addresses (SRV-style query); the reply lists records with priority, weight, "
-        "port and ttl.",
+        "port, ttl and zone. With the caller's `zone`, nodes there get priority 0 and the "
+        "others 1 (D35).",
         (),
-        _ex("LOOKUP", "alice", "alice-1", role="voter")),
+        _ex("LOOKUP", "alice", "alice-1", role="voter", zone="svm-11-2")),
     MessageSpec(
         "CREATE_AUCTION", CLIENT, "user", "gateway or edge node",
         "Create an auction (appended to the log by the leader).",

@@ -252,7 +252,8 @@ class Node:
         # Heartbeats run for the whole life of the node: they also register us later if the name
         # server was down at start-up.
         self._tasks.append(asyncio.ensure_future(ns.keep_alive(
-            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event)))
+            cfg.id, cfg.role, cfg.host, self.port, cfg.heartbeat_s, self.stop_event,
+            zone=cfg.zone, load=self.load)))
 
         async def join() -> list[dict[str, Any]]:
             while not await self._try_register(ns):
@@ -282,7 +283,8 @@ class Node:
     async def _try_register(self, ns: NameClient) -> bool:
         """One registration attempt; False when the name server cannot be reached."""
         try:
-            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port)
+            return await ns.register(self.cfg.id, self.cfg.role, self.cfg.host, self.port,
+                                     zone=self.cfg.zone)
         except (asyncio.TimeoutError, ConnectionError):
             return False
 
@@ -544,11 +546,13 @@ class Node:
         assert raft is not None and gateway is not None
         if raft.role is not Role.LEADER or not gateway.ready():
             return None
-        index, term, start = raft.commit_index, raft.term, self.now()
-        raft.heartbeat_now(start)
+        index, term = raft.commit_index, raft.term
+        round_id = raft.heartbeat_now(self.now())   # numbered after every earlier send (428)
+        if round_id is None:
+            return None
         loop = asyncio.get_running_loop()
         give_up = loop.time() + raft.config.election_timeout_max_ms / 1000.0
-        while not raft.leadership_confirmed_since(start):
+        while not raft.leadership_confirmed(round_id):
             if raft.role is not Role.LEADER or raft.term != term or loop.time() > give_up:
                 return None
             await asyncio.sleep(0.005)

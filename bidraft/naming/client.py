@@ -6,6 +6,7 @@ users to find nodes. If the name server is down, calls raise `ConnectionError`/`
 a running node simply keeps its Raft peers (the system survives a name-server crash).
 """
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 from bidraft.transport.client import PeerClient
@@ -34,25 +35,30 @@ class NameClient:
         return await self._client.request(NS, msg, self._timeout)
 
     async def register(self, node_id: str, role: str, host: str, port: int,
-                       ttl_s: int = 30) -> bool:
+                       ttl_s: int = 30, zone: str = "") -> bool:
         """Register this node; returns True when the name server accepted it."""
+        fields: dict[str, Any] = {"zone": zone} if zone else {}
         reply = await self._ask("REGISTER", node_id=node_id, role=role, host=host, port=port,
-                                ttl_s=ttl_s)
+                                ttl_s=ttl_s, **fields)
         return bool(reply.get("ok"))
 
-    async def heartbeat(self, node_id: str) -> bool:
-        """Heartbeat; False means the name server forgot this node (register again)."""
-        reply = await self._ask("HEARTBEAT", node_id=node_id)
+    async def heartbeat(self, node_id: str, load: float | None = None) -> bool:
+        """Heartbeat (with the node's load, D35); False means the name server forgot this node
+        (register again)."""
+        fields: dict[str, Any] = {} if load is None else {"load": load}
+        reply = await self._ask("HEARTBEAT", node_id=node_id, **fields)
         return bool(reply.get("ok"))
 
-    async def lookup(self, role: str | None = None,
-                     node_id: str | None = None) -> list[dict[str, Any]]:
-        """SRV-style lookup of live nodes."""
+    async def lookup(self, role: str | None = None, node_id: str | None = None,
+                     zone: str | None = None) -> list[dict[str, Any]]:
+        """SRV-style lookup of live nodes; `zone` (the caller's) sets each record's priority."""
         fields: dict[str, Any] = {}
         if role is not None:
             fields["role"] = role
         if node_id is not None:
             fields["node_id"] = node_id
+        if zone:
+            fields["zone"] = zone
         reply = await self._ask("LOOKUP", **fields)
         return list(reply.get("data", {}).get("records", []))
 
@@ -78,15 +84,17 @@ class NameClient:
         return await asyncio.wait_for(poll(), timeout_s)
 
     async def keep_alive(self, node_id: str, role: str, host: str, port: int,
-                         interval_s: float, stop: asyncio.Event) -> None:
-        """Heartbeat every `interval_s` until `stop` is set; re-register when forgotten.
+                         interval_s: float, stop: asyncio.Event, zone: str = "",
+                         load: Callable[[], float] | None = None) -> None:
+        """Heartbeat every `interval_s` (with `load()` if given) until `stop` is set; re-register
+        (with the same zone) when forgotten.
 
         Errors (name server down) are swallowed: the node keeps running and retries.
         """
         while not stop.is_set():
             try:
-                if not await self.heartbeat(node_id):
-                    await self.register(node_id, role, host, port)
+                if not await self.heartbeat(node_id, None if load is None else load()):
+                    await self.register(node_id, role, host, port, zone=zone)
             except (asyncio.TimeoutError, ConnectionError):
                 pass
             try:

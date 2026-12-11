@@ -12,9 +12,15 @@ Ports per machine: node 47001, name server 47002 (svm-11 only), launcher 47003, 
 47010+N (placed on machine (N-1) mod 3, so a client can compute where an edge runs). The laptop
 reaches everything through SSH tunnels: local port = 47100 + 100 * machine index + (remote - 47000),
 e.g. n1 on svm-11 is 127.0.0.1:47101 and the launcher of svm-11-2 is 127.0.0.1:47203.
+
+Zones (D35, S25): every node's config carries `zone` = the alias of its machine, so a zone is one
+svm machine. The three VMs may share hardware, so this is a label for the placement rule, not a
+proven independent failure domain. `zone_problems` checks a voter layout against it.
 """
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,6 +62,27 @@ DEFAULT_MACHINES = (
 RAFT = {"heartbeat_ms": 100, "election_timeout_min_ms": 500, "election_timeout_max_ms": 1000}
 
 
+def zone_problems(voter_zones: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """`(errors, warnings)` for a voter layout `{voter id: zone}` (D35, S25).
+
+    Error: one zone holds a majority of the voters, so losing that zone always stops the
+    cluster. Warning: losing some zone leaves fewer voters than a quorum (the 4-voter layout,
+    zones 2/1/1), so one zone failure can still stop it. 3 voters 1/1/1 and 5 voters 2/2/1 pass.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    total = len(voter_zones)
+    quorum = total // 2 + 1
+    for zone, count in sorted(Counter(voter_zones.values()).items()):
+        if count >= quorum:
+            errors.append("zone %r holds %d of %d voters (a majority): losing it stops the "
+                          "cluster" % (zone, count, total))
+        elif total - count < quorum:
+            warnings.append("losing zone %r (%d of %d voters) leaves %d, below the quorum of %d"
+                            % (zone, count, total, total - count, quorum))
+    return errors, warnings
+
+
 class DeployPlan:
     """Everything derived from the machine list."""
 
@@ -94,6 +121,10 @@ class DeployPlan:
 
     # ------------------------------------------------------------------ configs
 
+    def voter_zones(self) -> dict[str, str]:
+        """`{voter id: zone}` of this plan (zone = machine alias)."""
+        return {mb.node_id: mb.machine.alias for mb in self.members}
+
     def members_on(self, machine: Machine) -> list[Member]:
         """The voter processes that run on `machine`."""
         return [mb for mb in self.members if mb.machine == machine]
@@ -105,6 +136,7 @@ class DeployPlan:
             "port": port, "data_dir": "data/%s" % node_id,
             "name_server": {"host": self.ns_machine.host, "port": NS_PORT},
             "expected_voters": self.voters, "raft": dict(RAFT), "heartbeat_s": 2.0,
+            "zone": machine.alias,
         }
 
     def node_config(self, who: Machine | Member) -> dict[str, Any]:

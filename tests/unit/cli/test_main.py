@@ -113,3 +113,11 @@ def test_a_failed_fresh_read_is_reported(capsys):
     with FakeNode(unavailable) as node:
         assert cli(node, "--fresh", "auctions") == 1
     assert "UNAVAILABLE" in capsys.readouterr().out
+
+
+def test_zone_without_a_name_server_falls_back_to_the_given_node(capsys):
+    """D35, S25: `--zone` orders nodes by the name server's SRV records; with none it changes
+    nothing."""
+    with FakeNode(scripted) as node:
+        assert cli(node, "--zone", "za", "balance", "bob") == 0
+    assert "42" in capsys.readouterr().out

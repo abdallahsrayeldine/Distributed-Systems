@@ -1,7 +1,7 @@
 """Unit tests for naming.Registry: records, TTL cap, expiry after three missed heartbeats."""
 import pytest
 
-from bidraft.naming.registry import MAX_TTL_S, Registry
+from bidraft.naming.registry import MAX_TTL_S, Registry, weight_for
 
 pytestmark = pytest.mark.unit
 
@@ -14,7 +14,7 @@ def test_register_returns_srv_style_record():
     reg = make()
     rec = reg.register("n1", "voter", "10.0.0.1", 47001, now_ms=0)
     assert rec == {"node_id": "n1", "role": "voter", "host": "10.0.0.1", "port": 47001,
-                   "priority": 0, "weight": 100, "ttl_s": 30}
+                   "priority": 0, "weight": 100, "ttl_s": 30, "zone": ""}
 
 
 def test_ttl_is_capped_at_60_seconds_and_floored_at_1():
@@ -72,3 +72,40 @@ def test_remove():
     reg = make()
     reg.register("n1", "voter", "h", 1, 0)
     assert reg.remove("n1") is True and reg.remove("n1") is False
+
+
+# ------------------------------------------------------------- zones and load (D35, S25)
+def test_priority_follows_the_clients_zone():
+    reg = make()
+    reg.register("n1", "voter", "h1", 1, now_ms=0, zone="za")
+    reg.register("n2", "voter", "h2", 2, now_ms=0, zone="zb")
+    reg.register("n3", "voter", "h3", 3, now_ms=0)
+    assert {r["node_id"]: r["priority"] for r in reg.lookup(0, zone="za")} == \
+        {"n1": 0, "n2": 1, "n3": 1}
+    assert {r["priority"] for r in reg.lookup(0)} == {0}          # no client zone: all equal
+    assert {r["priority"] for r in reg.lookup(0, zone="")} == {0}
+    assert reg.lookup(0, node_id="n2")[0]["zone"] == "zb"
+
+
+def test_weight_falls_with_the_reported_load():
+    assert [weight_for(x) for x in (0, 10, 30, 90, 10**9)] == [100, 50, 25, 10, 1]
+    reg = make()
+    reg.register("n1", "voter", "h1", 1, now_ms=0)
+    assert reg.heartbeat("n1", 1, load=30)
+    assert reg.lookup(1)[0]["weight"] == 25
+    assert reg.heartbeat("n1", 2)                                  # no load: keeps the last one
+    assert reg.lookup(2)[0]["weight"] == 25
+
+
+@pytest.mark.parametrize("load", [-1, float("nan"), float("inf"), "3", True])
+def test_bad_load_is_rejected(load):
+    reg = make()
+    reg.register("n1", "voter", "h1", 1, now_ms=0)
+    with pytest.raises(ValueError):
+        reg.heartbeat("n1", 1, load=load)
+
+
+@pytest.mark.parametrize("zone", [3, None, "z" * 65])
+def test_bad_zone_is_rejected(zone):
+    with pytest.raises(ValueError):
+        make().register("n1", "voter", "h1", 1, now_ms=0, zone=zone)

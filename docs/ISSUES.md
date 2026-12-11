@@ -459,3 +459,21 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_427_request_ids_collide_for_one_user.py
 - Status: fixed
 - Lesson: an id that must be unique across processes needs a random part; time modulo a constant is not unique.
+
+## ISSUE-428: ReadIndex counted an answer to a heartbeat sent before the read began
+- Date found / by: 2026-12-11, the S23 scenario `test_fresh_reads_never_return_stale_data` (failed about one run in four while S25 was being gated)
+- Symptom: a leader cut off from every peer sometimes still answered a fresh read instead of `UNAVAILABLE`.
+- Root cause: log time has millisecond resolution. `read_index` used its start time as `since` and `leadership_confirmed_since` accepted answers to messages sent at or after it, so a regular heartbeat sent and answered in the same millisecond, just before the read began, confirmed the read. Linearizability needs the confirming round to start after the read index is noted.
+- Fix (commit): rounds are numbered, not timed. The leader's message ids `<node>-<seq>` only grow and followers echo them as `reply_to`; `heartbeat_now` returns the number of the round's first message and `leadership_confirmed(round_id)` counts only answers to that message or later ones. A first attempt stamped the round at `max(now, last sent + 1)`; review showed that a burst of reads would push message times seconds ahead of the clock, skewing the clock-bound offsets (S21) and delaying heartbeats, so it was replaced before merging. Message times stay the real clock.
+- Regression test: tests/regression/test_issue_428_read_index_counted_an_answer_sent_before_the_read.py
+- Status: fixed
+- Lesson: "after" in milliseconds is not "after"; order events with a value that is strictly increasing, not with a coarse clock.
+
+## ISSUE-429: the dashboard UI test failed when a ticker time contained "40"
+- Date found / by: 2026-12-11, CI `dashboard-ui` job on the S25 branch
+- Symptom: `test_user_flow_deposit_create_bid_reject_proxy_and_live_update` failed with `'40' in ...` although no maximum was shown: the ticker line's time was `20:16:40`.
+- Root cause: the test checked that the hidden maximum 40 never appears by searching the whole ticker text, which includes clock times.
+- Fix (commit): the test removes `hh:mm[:ss]` times before searching (`tests/ui/text.without_times`). No product change.
+- Regression test: tests/regression/test_issue_429_ticker_time_looked_like_the_hidden_maximum.py::test_times_are_removed_but_amounts_are_kept
+- Status: fixed
+- Lesson: when asserting that a number never appears in rendered text, remove other numbers (times, ids) first.

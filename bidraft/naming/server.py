@@ -75,14 +75,15 @@ class NameServer:
             if kind == "REGISTER":
                 record = self.registry.register(
                     msg["node_id"], msg["role"], msg["host"], msg["port"], now,
-                    msg.get("ttl_s", 30))
+                    msg.get("ttl_s", 30), msg.get("zone", ""))
                 self._log("node_registered", node=record["node_id"], role=record["role"])
                 await reply(self._result(rid, True, "OK", {"record": record}))
             elif kind == "HEARTBEAT":
-                ok = self.registry.heartbeat(msg["node_id"], now)
+                ok = self.registry.heartbeat(msg["node_id"], now, msg.get("load"))
                 await reply(self._result(rid, ok, "OK" if ok else "UNKNOWN_NODE", {}))
             elif kind == "LOOKUP":
-                records = self.registry.lookup(now, msg.get("role"), msg.get("node_id"))
+                records = self.registry.lookup(now, msg.get("role"), msg.get("node_id"),
+                                               msg.get("zone"))
                 await reply(self._result(rid, True, "OK", {"records": records}))
             else:
                 await reply(self._result(rid, False, "UNSUPPORTED", {"type": kind}))

@@ -276,6 +276,10 @@ election_timeout_max_ms), `tick_ms` (default 10).
 **Start-up (plan Section 4).** Register with the name server and wait until `expected_voters` voters are listed (or use
 `peers`); start Raft with that voter list (an edge node starts as a learner and registers as `edge`); re-register via
 `NameClient.keep_alive`. If the name server is unreachable *after* start-up the node keeps running.
+Both registration paths (start-up and the re-register in `keep_alive`) send the node's `zone`, and every
+heartbeat carries its `load` (D35, S25). The name server turns them into SRV `priority` (0 = the zone a
+`LOOKUP` names, else 1) and `weight` (`naming.registry.weight_for`); clients order nodes with
+`bidraft.cli.srv.srv_order` (RFC 2782).
 
 **Gateway.** `CREATE_AUCTION`, `DEPOSIT`, `PLACE_BID` are write requests.
 - Non-leader voter: `NOT_LEADER` with `leader` = `{id,host,port}` from the voter list (or null).
@@ -307,8 +311,9 @@ by any node from its own applied state. `SUBSCRIBE {auction_id | "*", since}` ke
 replays buffered events with `index > since`, then sends every new committed event as `EVENT {index, seq, event}`: `index` is the log index (the same on every node) and
 `seq` numbers the events one entry yields (0, 1, ...), so watchers order and de-duplicate by `(index, seq)`. Events come only from applied entries (committed).
 **Fresh reads (D35, S23).** `QUERY` with `fresh: true` is linearizable (Raft thesis 6.4, ReadIndex):
-the leader notes its commit index, sends one heartbeat round (`RaftNode.heartbeat_now`) and waits
-until a majority answered a message sent after that (`leadership_confirmed_since`); a follower or edge
+the leader notes its commit index, sends one heartbeat round (`RaftNode.heartbeat_now`, which returns
+the round's id: the sequence number of its first message, larger than any earlier one, ISSUE-428) and
+waits until a majority answered a message of that round or a later one (`leadership_confirmed`); a follower or edge
 asks the leader with `READ_INDEX` (answer `RESULT` with `data.read_index`). The node then waits until
 it has applied that index (at most `commit_timeout_s`) and answers from its own state with
 `read_index` and `fresh: true`; otherwise `UNAVAILABLE`. A leader that is not ready, or cannot reach a
