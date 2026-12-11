@@ -195,6 +195,13 @@ included) within `election_timeout_max_ms`. **Pre-vote (D26)**: before a real el
 for pre-votes (`REQUEST_VOTE` with `"prevote": true`, term = term+1, no state change on either side)
 and only increments its term if a majority would grant; this stops a partitioned or restarted
 node from forcing the stable leader to step down. Learners only receive `APPEND_ENTRIES` and reply.
+**Clock bound (D35, S21)**: `REQUEST_VOTE` (pre-vote and real) carries the candidate's `clock_ms`;
+a voter refuses when `|clock_ms - its now| > max_clock_skew_ms` (default 1000, 0 = off). Every
+`APPEND_REPLY` carries the follower's `clock_ms`; the leader estimates the offset as
+`clock_ms - (echo_ms + now) / 2` (Cristian) and, in check-quorum, counts only voters within the
+bound, so a leader whose clock runs away from the majority steps down within about one heartbeat
+and cannot be elected again. Raft's log rules are unchanged. Messages without `clock_ms` are not
+checked. Liveness needs a majority of voters whose clocks agree within the bound.
 
 Wire messages (all carry `type, from, req_id`; names from plan Section 7):
 ```

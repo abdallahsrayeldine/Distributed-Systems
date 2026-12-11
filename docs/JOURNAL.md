@@ -254,3 +254,14 @@ when a write may have reached the log without an answer and `UNAVAILABLE` only w
 the transport tells the two apart with `RequestNotSent`. The CLI resends with `--req-id`. Old logs
 and the leader's `close:`/`settle:` ids use the plain table unchanged, and a state without sessions
 has the same digest as before.
+
+## 2026-12-11: S21 clock bound
+Votes and pre-votes carry the candidate's clock and `APPEND_REPLY` carries the follower's; a voter
+refuses a candidate more than `max_clock_skew_ms` (1 s) away, and a leader counts in check-quorum
+only voters whose estimated offset (Cristian, from `echo_ms`) is within the bound. In the
+simulator a leader whose clock drifts away steps down (`clock_step_downs`) and a node one minute
+fast is never elected again, so log time stays with the majority's clocks. A first test that
+jumped the clock 5 s at once proved nothing new: the jump already trips the old check-quorum rule,
+so the leader-side rule is now tested with gradual drift. The price is recorded as a test too:
+three clocks pairwise 2.5 s apart elect nobody. The D25 test runs with the bound off so it still
+tests what it names.

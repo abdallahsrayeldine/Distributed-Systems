@@ -47,10 +47,12 @@ _ENTRY = {
 
 SPECS: list[MessageSpec] = [
     MessageSpec(
-        "REQUEST_VOTE", RAFT, "candidate", "voter", "Ask for a vote (or a pre-vote, D26).",
+        "REQUEST_VOTE", RAFT, "candidate", "voter",
+        "Ask for a vote (or a pre-vote, D26). `clock_ms` is the candidate's clock: a voter refuses "
+        "a candidate more than `max_clock_skew_ms` away from its own clock (D35).",
         ("term", "candidate_id", "last_log_index", "last_log_term", "prevote"),
         _ex("REQUEST_VOTE", "n2", "n2-31", term=3, candidate_id="n2", last_log_index=7,
-            last_log_term=2, prevote=False)),
+            last_log_term=2, prevote=False, clock_ms=1764684000090)),
     MessageSpec(
         "VOTE", RAFT, "voter", "candidate", "Answer to REQUEST_VOTE.",
         ("term", "granted", "prevote"),
@@ -64,10 +66,12 @@ SPECS: list[MessageSpec] = [
             prev_log_term=2, entries=[_ENTRY], leader_commit=6, sent_ms=1764684000100)),
     MessageSpec(
         "APPEND_REPLY", RAFT, "voter or edge node", "leader",
-        "Answer to APPEND_ENTRIES; carries the node's load for the autoscaler.",
+        "Answer to APPEND_ENTRIES; carries the node's load for the autoscaler and its clock "
+        "(`clock_ms`), from which the leader estimates the clock offset (D35).",
         ("term", "success", "match_index", "conflict_index", "load", "echo_ms"),
         _ex("APPEND_REPLY", "n2", "n2-33", reply_to="n1-40", term=3, success=True,
-            match_index=7, conflict_index=0, load=12, echo_ms=1764684000100)),
+            match_index=7, conflict_index=0, load=12, echo_ms=1764684000100,
+            clock_ms=1764684000104)),
     MessageSpec(
         "REGISTER", NAMING, "node", "name server",
         "Register a node (SRV-style record) with the name server.",
