@@ -7,12 +7,17 @@ and this file turns that id into something the laptop can connect to.
 
 Format: `{"nodes": {"n1": {"host": "128.214.11.91", "port": 47001, "local": "127.0.0.1:47101"}},
 "name_server": {"host": "...", "port": 47002, "local": "127.0.0.1:47102"},
-"launchers": {"svm-11": {"host": "...", "port": 47003, "local": "127.0.0.1:47103"}}}`.
+"launchers": {"svm-11": {"host": "...", "port": 47003, "local": "127.0.0.1:47103"}},
+"key_file": "deploy/generated/cluster.key"}`. `key_file` (optional, D35/S27) is the operator's
+cluster key: tools that load this file sign their messages, so FAULT and launcher commands work
+on an authenticated cluster; relative paths are relative to the cluster.json file.
 """
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from bidraft.transport.auth import Authenticator
 
 
 def _addr(entry: dict[str, Any]) -> tuple[str, int]:
@@ -31,13 +36,21 @@ class Cluster:
     nodes: dict[str, dict[str, Any]] = field(default_factory=dict)
     name_server: dict[str, Any] | None = None
     launchers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    key_file: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Cluster":
         """Read a cluster.json file."""
         raw = json.loads(path.read_text(encoding="utf-8"))
+        key = raw.get("key_file")
+        if key:
+            key = str((path.parent / key) if not Path(key).is_absolute() else Path(key))
         return cls(dict(raw.get("nodes", {})), raw.get("name_server"),
-                   dict(raw.get("launchers", {})))
+                   dict(raw.get("launchers", {})), key)
+
+    def authenticator(self) -> Authenticator | None:
+        """Signer for this cluster's key (None without `key_file`)."""
+        return Authenticator.from_file(self.key_file)
 
     @classmethod
     def single(cls, host: str, port: int, node_id: str = "node") -> "Cluster":

@@ -16,6 +16,18 @@ Values marked *tunable* live in config, never in code.
 | Internet / pip on svm | `pip install` works from svm-11 (pytest installed in a venv there); `git` 2.34.1 present | S0b result |
 | Containers / port 53 / tc / iptables | Not available | Plan 3 |
 
+## Message authentication (D35, S27)
+| Spec | Value | Source |
+|---|---|---|
+| MAC | HMAC-SHA256 with one cluster key over the canonical JSON of the message (sorted keys, no `auth`) and `auth.ts`; carried as `auth = {"ts": ms, "mac": hex}` | D35, problem #23 |
+| Key | 32 random bytes, hex, in `deploy/generated/cluster.key` on the laptop (git-ignored, created once by `tools/deploy.py files`, mode 600) and `~/bidraft/conf/cluster.key` on each machine (mode 600 before the copy); node configs carry only the path `cluster_key_file`, cluster.json carries `key_file` | D35 |
+| Checked types | Raft (REQUEST_VOTE, VOTE, APPEND_ENTRIES, APPEND_REPLY), FETCH, READ_INDEX, FAULT, name-server REGISTER/HEARTBEAT, launcher SPAWN/KILL/RESTART/START_EDGE/STOP_EDGE/LIST; user messages (writes, QUERY, SUBSCRIBE, STATUS, METRICS, LOG_TAIL, LOOKUP) stay open | D35 |
+| Refusal | Raft messages without a valid MAC are dropped silently; other checked types get RESULT `UNAUTHENTICATED`; counted in `stats["unauthenticated"]` | D35 |
+| Replay window | a MAC is valid for 30 s either side of the receiver's clock; a message captured and resent within 30 s is accepted (Raft and FAULT tolerate duplicates) | D35 |
+| Replies | servers with a key sign every reply and feed event; clients with a key drop replies without a valid MAC | D35 |
+| Not covered | no encryption (bids and maxima travel in plain text inside the cluster); a node that holds the key and lies is not stopped (Byzantine faults out of scope); users are not authenticated (out of plan scope) | D35, report |
+| Without a key | nothing is signed or checked (local tests, the laptop demo) | D35 |
+
 ## Raft
 | Spec | Value | Source |
 |---|---|---|
@@ -113,7 +125,7 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 | Live feed | one `watch` supervised by `EventHub`: ring buffer of 2000 events, de-duplicated by `(index, seq)`, SSE id `index.seq`, resume with `Last-Event-ID`, bounded per-client queue (overflow sends `lagged` and a resync); the hub moves to another reachable node when the current one fails |
 | Faults | `isolate` = a partition rule on that node alone (one-sided, enough because outbound and inbound are both blocked on it); `heal_all` heals every reachable node |
 | Process control | launcher messages KILL, RESTART, SPAWN, LIST; a node maps to a launcher by the `launcher` field in `cluster.json` (or the only launcher) |
-| Secrecy | public views hide maximum bids (the state machine already does); the admin log tail shows raw entries, including maxima, and is labelled as such |
+| Secrecy | public views hide maximum bids (the state machine already does); the admin log tail shows the maximum of a MAX_BID as `"hidden"` unless the dashboard runs with `--show-secrets` (then the node shows it only to a request signed with the cluster key, when the cluster has one); the note under the table says which (D35, S27, problem #5) |
 | Time | countdowns use the server's clock offset; node deadlines are the leader's wall clock, so skew between the leader's machine and the laptop shifts a countdown (the node stays authoritative) |
 | Checker | `/api/checker` runs `load_run` and `check` over `--data-dir` in a worker thread, cached for 2 s |
 | Tests | unit (fake cluster), scenario (real 3-node cluster plus in-process launcher), browser (Playwright, marker `ui`, screenshots) |

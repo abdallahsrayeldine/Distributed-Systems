@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.client import PeerClient
 
 NS = "name-server"  # destination id used with PeerClient
@@ -18,13 +19,15 @@ class NameClient:
     """Talks to one name server at a fixed (host, port)."""
 
     def __init__(self, self_id: str, ns_host: str, ns_port: int, *, timeout_s: float = 2.0,
-                 faults: Any = None, logger: Any = None) -> None:
-        """`self_id` is the caller's node or user id (goes in the `from` field)."""
+                 faults: Any = None, logger: Any = None,
+                 auth: Authenticator | None = None) -> None:
+        """`self_id` is the caller's node or user id (goes in the `from` field). Nodes pass the
+        cluster key as `auth` (REGISTER and HEARTBEAT need a MAC, D35); users have none."""
         self.self_id = self_id
         self._timeout = timeout_s
         self._seq = 0
         self._client = PeerClient(lambda dst: (ns_host, ns_port) if dst == NS else None,
-                                  self_id, faults, logger=logger)
+                                  self_id, faults, logger=logger, auth=auth)
 
     def _rid(self) -> str:
         self._seq += 1

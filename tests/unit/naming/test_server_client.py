@@ -176,3 +176,26 @@ def test_a_bad_load_or_zone_gets_invalid():
             await server.stop()
 
     run(scenario())
+
+
+def test_with_a_key_only_signed_nodes_register_but_anyone_can_look_up(tmp_path):
+    from bidraft.transport.auth import Authenticator, write_key
+    auth = Authenticator.from_file(write_key(tmp_path / "cluster.key"))
+
+    async def scenario():
+        server = NameServer("127.0.0.1", 0, auth=auth)
+        await server.start()
+        node = NameClient("n1", "127.0.0.1", server.bound_port, auth=auth)
+        stranger = NameClient("x", "127.0.0.1", server.bound_port)
+        try:
+            assert not await stranger.register("n9", "voter", "127.0.0.1", 47009)
+            assert not await stranger.heartbeat("n9")
+            assert await node.register("n1", "voter", "127.0.0.1", 47001)
+            assert await node.heartbeat("n1")
+            assert [r["node_id"] for r in await stranger.lookup("voter")] == ["n1"]
+        finally:
+            await node.close()
+            await stranger.close()
+            await server.stop()
+
+    run(scenario())

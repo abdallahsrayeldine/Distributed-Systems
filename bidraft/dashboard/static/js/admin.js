@@ -352,7 +352,10 @@ export async function loadLog() {
     h('td', { class: 'd', title: JSON.stringify(e.data) }, shortJson(e.data, 120))));
   body.replaceChildren(...rows);
   lastLogIndex.set(node, out.entries.length ? out.entries[out.entries.length - 1].index : seen);
-  setText($('#log-note'), `Committed entries of ${node}, newest first. Commit index ${out.commit}. Automatic bids show their real maximum here: this is the raw replicated log.`);
+  const secret = out.redacted === false
+    ? 'Automatic bids show their real maximum here (dashboard started with --show-secrets): this is the raw replicated log.'
+    : 'The maximum of each automatic bid is hidden; start the dashboard with --show-secrets to see it.';
+  setText($('#log-note'), `Committed entries of ${node}, newest first. Commit index ${out.commit}. ${secret}`);
 }
 
 // ------------------------------------------------------------------ checker

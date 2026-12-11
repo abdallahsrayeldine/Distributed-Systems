@@ -16,6 +16,11 @@ In: `REGISTER`, `HEARTBEAT`, `LOOKUP` (see `docs/PROTOCOL.md`). Out: `RESULT` wi
 (`OK`, `UNKNOWN_NODE` when a heartbeat arrives for an expired node, `INVALID`) and `data`
 (`record` or `records`).
 
+## Authentication (D35, S27)
+`python -m bidraft.naming --key-file conf/cluster.key` (or `NameServer(auth=)`): REGISTER and
+HEARTBEAT must be signed with the cluster key, so a stranger cannot register a fake node; LOOKUP
+stays open, because users look nodes up without a key. Nodes pass their key to `NameClient(auth=)`.
+
 ## Failure behaviour
 If the name server dies, running nodes keep working (Raft peers are already known); only new
 nodes and users wait. `NameClient.keep_alive` swallows errors and re-registers when the name

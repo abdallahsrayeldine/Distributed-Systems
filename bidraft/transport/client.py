@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bidraft.faults.layer import FaultLayer
+from bidraft.transport.auth import Authenticator
 from bidraft.transport.framing import (
     MAX_LINE_BYTES,
     FrameTooLarge,
@@ -86,17 +87,21 @@ class PeerClient:
         connect_timeout_s: float = 3.0,
         write_timeout_s: float = 10.0,
         max_line_bytes: int = MAX_LINE_BYTES,
+        auth: Authenticator | None = None,
     ) -> None:
         """Create a client; nothing connects until the first message is sent.
 
         `resolve(node_id)` returns `(host, port)` or None when the destination is unknown
         (it is asked again on every connection attempt, so addresses may change).
+        `auth` (D35, S27): every message sent is signed and every message received must carry
+        a valid MAC, else it is dropped.
         """
         if queue_size < 1:
             raise ValueError("queue_size must be >= 1")
         self._resolve = resolve
         self.self_id = self_id
         self._faults = faults
+        self._auth = auth
         self._logger = logger
         self._queue_size = queue_size
         self._backoff_initial = backoff_initial_s
@@ -122,6 +127,7 @@ class PeerClient:
             "connect_failures": 0,
             "write_errors": 0,
             "sender_errors": 0,
+            "recv_unauthenticated": 0,
         }
 
     # ------------------------------------------------------------------ public API
@@ -225,6 +231,8 @@ class PeerClient:
                 self.stats["dropped_fault"] += 1
                 return
             delay = verdict
+        if self._auth is not None:
+            out = self._auth.sign(out)
         data = encode_message(out, self._max_line)  # snapshot: later mutation by caller is harmless
         loop = asyncio.get_running_loop()
         peer = self._peers.get(dst)
@@ -377,6 +385,10 @@ class PeerClient:
             src if isinstance(src, str) else peer.dst, msg
         ):
             self.stats["recv_faulted"] += 1
+            return
+        if self._auth is not None and not self._auth.verify(msg):
+            self.stats["recv_unauthenticated"] += 1
+            self._emit("unauthenticated_reply", peer=peer.dst, msg_type=str(msg.get("type")))
             return
         self.stats["received"] += 1
         rid = msg.get("reply_to")

@@ -6,6 +6,9 @@ Python 3.10.12, autoscaler off (`--no-autoscale`). The load generator runs on sv
 client and node share that machine's CPU. Raw rows: `results/raw/{sweep,fanout,failover}.jsonl`.
 Numbers are single runs on shared university VMs, so read them as orders of magnitude, not as
 benchmarks.
+These runs had no message authentication. Since S27 (D35) every message on a deployed cluster is
+signed and checked (one extra JSON encoding and one HMAC-SHA256 per message on each side), so the
+S29 re-measurement includes that cost.
 
 ## 1. Write throughput and latency (sweep of closed-loop bidders)
 

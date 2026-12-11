@@ -78,3 +78,44 @@ def test_ctl_command_line_prints_json_and_sets_the_exit_code(tmp_path: Path,
 
     assert asyncio.run(serve_and_ask()) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+def test_a_launcher_with_a_key_obeys_only_signed_commands(tmp_path: Path) -> None:
+    from bidraft.launcher.ctl import call
+    from bidraft.transport.auth import Authenticator, write_key
+    auth = Authenticator.from_file(write_key(tmp_path / "cluster.key"))
+    launcher = Launcher(tmp_path / "run", {})
+
+    async def go() -> None:
+        server = LauncherServer(launcher, "127.0.0.1", 0, auth=auth)
+        await server.start()
+        try:
+            port = server.bound_port
+            refused = await call("127.0.0.1", port, {"type": "KILL", "node_id": "n1"}, 3.0)
+            assert not refused["ok"] and refused["code"] == "UNAUTHENTICATED"
+            assert (await call("127.0.0.1", port, {"type": "LIST"}, 3.0, auth=auth))["ok"]
+        finally:
+            await server.stop()
+
+    asyncio.run(go())
+
+
+def test_a_signed_command_to_a_launcher_without_the_key_gets_no_usable_reply(
+        tmp_path: Path) -> None:
+    """Pins why `deploy.py down` falls back to unsigned calls for old launchers."""
+    from bidraft.launcher.ctl import call
+    from bidraft.transport.auth import Authenticator, write_key
+    auth = Authenticator.from_file(write_key(tmp_path / "cluster.key"))
+    launcher = Launcher(tmp_path / "run", {})
+
+    async def go() -> None:
+        server = LauncherServer(launcher, "127.0.0.1", 0)          # started without a key
+        await server.start()
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await call("127.0.0.1", server.bound_port, {"type": "LIST"}, 0.5, auth=auth)
+            assert (await call("127.0.0.1", server.bound_port, {"type": "LIST"}, 3.0))["ok"]
+        finally:
+            await server.stop()
+
+    asyncio.run(go())

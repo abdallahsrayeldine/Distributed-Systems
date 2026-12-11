@@ -249,6 +249,19 @@ class PeerClient:         # persistent connection per destination, auto-reconnec
 ```
 `resolve(node_id)` maps a node id to `(host, port)` (static config or name-server lookup).
 
+**Message authentication (D35, S27).** `MessageServer(..., auth=Authenticator | None)` and
+`PeerClient(..., auth=...)` take an optional `bidraft.transport.auth.Authenticator` (cluster key
+from `Authenticator.from_file(path)`; `None` = no checks, the default). With a key, a client signs
+every message it sends (`auth = {"ts", "mac"}`) and drops received messages without a valid MAC;
+a server refuses a message of a type in `auth.AUTH_TYPES` without a valid MAC before the fault
+layer and the handler (Raft types: no answer; others: RESULT `UNAUTHENTICATED`) and signs every
+reply. Node config `cluster_key_file`, `NameServer`/`NameClient(auth=)`,
+`LauncherServer(auth=)`, `ctl.call(auth=)`, `python -m bidraft.naming|launcher|launcher.ctl
+--key-file`, and cluster.json `key_file` (read by `Cluster.authenticator()`, used by
+`UserClient`, the dashboard, the demo and the load generator) wire it through. `LOG_TAIL` replies
+carry `redacted`; the maximum of a MAX_BID is `"hidden"` unless the request has
+`show_secrets: true` and, on a node with a key, a valid MAC.
+
 ```python
 class FaultLayer:
     def on_send(self, dst: str, msg: dict) -> float | None   # None = drop, else delay in seconds (0.0 = now)

@@ -30,6 +30,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="append {req_id,index} of every bid confirmed through the dashboard")
     p.add_argument("--poll-interval", type=float, default=1.0,
                    help="seconds between polls of the nodes (default 1)")
+    p.add_argument("--show-secrets", action="store_true",
+                   help="show the maxima of automatic bids in the admin log tail (hidden by "
+                        "default; on a cluster with a key, cluster.json must name the key file)")
     return p
 
 
@@ -44,7 +47,8 @@ async def serve(args: argparse.Namespace) -> int:
         print("%s lists no nodes" % args.cluster, file=sys.stderr)
         return 2
     dash = Dashboard(cluster, args.host, args.port, data_dir=args.data_dir,
-                     confirmed_file=args.confirmed_file, poll_interval_s=args.poll_interval)
+                     confirmed_file=args.confirmed_file, poll_interval_s=args.poll_interval,
+                     show_secrets=args.show_secrets)
     try:
         await dash.start()
     except OSError as exc:

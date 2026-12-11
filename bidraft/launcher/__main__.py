@@ -8,6 +8,7 @@ import asyncio
 from pathlib import Path
 
 from bidraft.launcher.launcher import Launcher, run_forever
+from bidraft.transport.auth import Authenticator
 
 
 def main() -> None:
@@ -16,9 +17,12 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=47003)
+    parser.add_argument("--key-file", default=None,
+                        help="cluster key file: every command must be signed (D35)")
     args = parser.parse_args()
     try:
-        asyncio.run(run_forever(Launcher.from_config(args.config), args.host, args.port))
+        asyncio.run(run_forever(Launcher.from_config(args.config), args.host, args.port,
+                                Authenticator.from_file(args.key_file)))
     except KeyboardInterrupt:
         pass
 

@@ -57,7 +57,8 @@ def launcher_kill(cluster: Cluster, name: str | None) -> Any:
     `name` forces one launcher; otherwise the `machine` field of the node's cluster.json entry
     says which launcher manages it.
     """
-    client = PeerClient(lambda dst: cluster.launcher_addr(dst), "loadgen")
+    client = PeerClient(lambda dst: cluster.launcher_addr(dst), "loadgen",
+                        auth=cluster.authenticator())
     seq = [0]
 
     async def kill(node_id: str) -> None:

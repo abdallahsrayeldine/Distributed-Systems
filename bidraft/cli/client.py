@@ -42,7 +42,7 @@ class UserClient:
         self.session = "%s.%s" % (user_id, secrets.token_hex(8))
         self._waiting: set[int] = set()   # our sequence numbers still without a final answer
         self.last_node: str | None = None
-        self._client = PeerClient(cluster.resolve, user_id)
+        self._client = PeerClient(cluster.resolve, user_id, auth=cluster.authenticator())
 
     def new_req_id(self) -> str:
         """The next session request id of this client (unique across processes)."""

@@ -55,9 +55,12 @@ class Backend:
     def __init__(self, cluster: Cluster, *, data_dir: Path | None = None,
                  confirmed_file: Path | None = None, poll_interval_s: float = 1.0,
                  call_timeout_s: float = 1.5,
-                 clock: Callable[[], float] = time.time) -> None:
-        """Nothing is opened until `start()`."""
+                 clock: Callable[[], float] = time.time, show_secrets: bool = False) -> None:
+        """Nothing is opened until `start()`. `show_secrets` asks nodes for the log tail with
+        proxy maxima (they are hidden otherwise; on a cluster with a key the node also needs a
+        signed request, so cluster.json must name the key file; D35, S27)."""
         self.cluster = cluster
+        self.show_secrets = show_secrets
         self.data_dir = data_dir
         self.confirmed_file = confirmed_file
         self.poll_interval_s = poll_interval_s
@@ -86,7 +89,8 @@ class Backend:
         """Open the clients, take a first snapshot and start the poller and the feed."""
         self._reader = UserClient("dashboard", self.cluster, request_timeout_s=self.call_timeout_s)
         self._writer = UserClient("dashboard-w", self.cluster, request_timeout_s=3.0)
-        self._launchers = PeerClient(self.cluster.launcher_addr, "dashboard")
+        self._launchers = PeerClient(self.cluster.launcher_addr, "dashboard",
+                                     auth=self.cluster.authenticator())
         await self.poll_once()
         self._poller = asyncio.ensure_future(self._poll_loop())
         await self.hub.start()
@@ -288,7 +292,8 @@ class Backend:
     async def log_tail(self, node: str, n: int) -> dict[str, Any]:
         """The last `n` committed entries of one node."""
         try:
-            reply = await self.call(node, "LOG_TAIL", gate=True, n=n)
+            extra = {"show_secrets": True} if self.show_secrets else {}
+            reply = await self.call(node, "LOG_TAIL", gate=True, n=n, **extra)
         except NodeError as exc:
             raise HttpError(502, "NODE_UNREACHABLE", str(exc)) from exc
         if not reply.get("ok"):
