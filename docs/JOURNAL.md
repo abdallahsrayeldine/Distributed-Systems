@@ -506,3 +506,14 @@ in a queue carried an old clock reading (ISSUE-435). Votes now refuse only a can
 ahead; the leader-side check allows for half the round trip (D37). The pre-fix sweep rows are kept
 apart in `results/raw/v1/sweep-pre-435.jsonl`, next to the v1.0 rows.
 
+## 2026-12-12: S29 waits for the svm disks; report rewritten
+After the ISSUE-435 fix the redeployed cluster could not create an auction: elections churned up to
+term 8 with no clock refusals. A probe of 200 small writes with `fsync` on each machine explained it:
+svm-11 had p50 882 ms and a maximum of 6.9 s, far above the 500-1000 ms election timeout, so
+heartbeats waited behind disk flushes. The cluster was stopped (`deploy.py down`). Later probes the
+same day were worse on all three machines (p95 0.75-1.6 s, a maximum of 4.3 s), against a few
+milliseconds on 2 December, so the storage behind the VMs was overloaded; measuring then would only
+have measured the disks. The S29 runs wait until the p95 is back near 20 ms. Meanwhile the report
+was rewritten around the distributed-systems mechanisms (problem, mechanism, guarantee, cost), the
+multi-region design of D36, and the key tests; its evaluation marks what still needs the new numbers.
+The membership counterexample's source (Ongaro, raft-dev, 2015) was read and added to REFERENCES.
