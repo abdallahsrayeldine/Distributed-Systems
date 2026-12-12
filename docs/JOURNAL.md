@@ -463,3 +463,25 @@ what the earlier tests missed. Checking S28 against the dashboard found that the
 the longest voter list any node reported, stale after a removal (ISSUE-433); it now uses the
 leader's set, else the newest `config_index`. Role badges and the topology already came from each
 node's STATUS, so a promoted edge and a removed voter show correctly.
+
+## 2026-12-11: S29 experiment tools (before any svm run)
+The plan's experiments needed tools that did not exist yet. A distant user is a client with
+`sim_rtt_ms`: every request waits half of it before it is sent and half after the reply, outside
+the request timeout, so a 200 ms setting never turns into a timeout by itself (CLI and load
+generator `--sim-rtt-ms`). Voters in other regions get FAULT `delay_to` rules between them; the
+fault layer delays one-way sends, so a voter round trip costs twice the rule. A remote edge gets
+the rule towards the voters only: replies are not delayed, so each of its FETCH and READ_INDEX
+requests waits once.
+
+E1 needs to send a bid a chosen number of milliseconds before a deadline by the leader's clock,
+and no reply carried a server time, so STATUS now reports `now_ms` and the client estimates the
+offset with Cristian's method (shortest of five round trips), the way a countdown would. A bid is
+late when its entry time is at or after the deadline (CONTRACTS 3.3), so the experiment measures
+exactly the rule the state machine applies; each probe uses its own short auction, because an
+accepted bid in the last 60 s extends the auction. E5 creates an auction with no bids, kills the
+leader 400 ms before its deadline and only then starts the bidders; on a localhost cluster both
+bids count and the feed shows `EXTENDED` with `reason: failover`. Two first test failures were the
+tests' own: two concurrent bidders may outbid each other (`BID_TOO_LOW` is not late), and Windows
+sleeps are about 15 ms coarse. `tools/measure.py e1|e2|e3|e5` drives these on svm; E2 applies the
+delays again after each restarted voter (rules live in memory) and heals in a `finally`.
+

@@ -377,8 +377,8 @@ it first, then add an edge (never a window with four voters and one of them down
 
 **STATUS reply** (`RESULT.data`): `{node_id, role, term, leader, commit, applied, last_index, load, ready, voters,
 learners, peers: {id: {match, last_heard_ms}}, uptime_s, name_server: "ok"|"down"|"none", faults: <describe()>,
-zone, fetch_source}` (`peers` lists only nodes the leader replicates to; `fetch_source` = the voter an edge fetches
-from).
+zone, fetch_source, now_ms}` (`peers` lists only nodes the leader replicates to; `fetch_source` = the voter an edge
+fetches from; `now_ms` = the node's clock, for Cristian offsets in the S29 experiments).
 `ready` = registered (if a name server is used) and caught up with the leader's commit index. **METRICS**:
 `{bid_latency_ms: {p50, p95, max, count}, commits_per_s, failover_ms, bids_total}`. **LOG_TAIL**: `{entries: [...]}`.
 **Local files** under `data_dir`: `meta.json`, `log.jsonl` (Raft storage), `events.jsonl` (structured log with `commit`

@@ -51,6 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "every write confirmed before (slower; default: the node's own copy)")
     p.add_argument("--req-id", help="resend a write with this request id (printed when an earlier "
                                     "write ended UNKNOWN); applied at most once")
+    p.add_argument("--sim-rtt-ms", type=float, default=0.0,
+                   help="simulate a distant user: add this round trip to every request "
+                        "(S29, regions simulated)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("create", help="create an auction")
@@ -167,7 +170,7 @@ async def run(args: argparse.Namespace) -> int:
     entry = [args.entry] if args.entry else None
     if entry is None and args.zone is not None:
         entry = await discover(cluster, args.zone, user=args.user)
-    client = UserClient(args.user, cluster, entry)
+    client = UserClient(args.user, cluster, entry, sim_rtt_ms=args.sim_rtt_ms)
     fresh: dict[str, Any] = {"fresh": True} if args.fresh else {}
     try:
         if args.cmd == "create":

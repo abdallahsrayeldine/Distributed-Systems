@@ -121,3 +121,12 @@ def test_zone_without_a_name_server_falls_back_to_the_given_node(capsys):
     with FakeNode(scripted) as node:
         assert cli(node, "--zone", "za", "balance", "bob") == 0
     assert "42" in capsys.readouterr().out
+
+
+def test_sim_rtt_option_delays_every_request(capsys):
+    import time
+    with FakeNode(scripted) as node:
+        t0 = time.monotonic()
+        assert cli(node, "--sim-rtt-ms", "200", "balance") == 0
+        assert time.monotonic() - t0 >= 0.18          # one request: half before, half after
+    assert "42" in capsys.readouterr().out

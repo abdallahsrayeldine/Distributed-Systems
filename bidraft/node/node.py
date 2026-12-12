@@ -918,6 +918,7 @@ class Node:
             "address": {"host": self.cfg.host, "port": self.port},
             "autoscale": {"enabled": self.autoscale_cfg.enabled, "recent": list(self.scale_log)},
             "zone": self.cfg.zone, "fetch_source": self.fetch_source,
+            "now_ms": self.now(),   # the node's clock, for Cristian offsets (S29, E1)
         }
 
     def metrics(self) -> dict[str, Any]:
