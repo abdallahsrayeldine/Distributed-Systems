@@ -90,8 +90,12 @@ class DeployPlan:
     """Everything derived from the machine list."""
 
     def __init__(self, machines: tuple[Machine, ...] = DEFAULT_MACHINES, python: str = "python3",
-                 autoscale: dict[str, Any] | None = None, voters: int = 3) -> None:
+                 autoscale: dict[str, Any] | None = None, voters: int = 3,
+                 keyed: bool = True) -> None:
         """`autoscale` overrides thresholds (the demo lowers `sustain_s` and `high`).
+
+        `keyed=False` (`deploy.py --no-key`) deploys without the cluster key: nothing is signed
+        or checked. Only for the S29 baseline that separates the HMAC cost; never the default.
 
         `voters` is 3 (one per machine) up to 5: voters n4 and n5 run as additional processes
         on the first machines, on their own ports (the voter set is config-driven, D28).
@@ -105,6 +109,7 @@ class DeployPlan:
             self.members.append(Member("n%d" % k, machines[(k - 1 - len(machines)) % len(machines)],
                                        EXTRA_VOTER_PORT_BASE + k - len(machines)))
         self.python = python
+        self.keyed = keyed
         self.autoscale = autoscale or {}
         self.ns_machine = machines[0]
 
@@ -134,13 +139,16 @@ class DeployPlan:
 
     def _base(self, node_id: str, role: str, machine: Machine, port: int) -> dict[str, Any]:
         """Config keys common to voters and edge nodes."""
-        return {
+        out = {
             "id": node_id, "role": role, "host": machine.host, "bind_host": "0.0.0.0",
             "port": port, "data_dir": "data/%s" % node_id,
             "name_server": {"host": self.ns_machine.host, "port": NS_PORT},
             "expected_voters": self.voters, "raft": dict(RAFT), "heartbeat_s": 2.0,
-            "zone": machine.alias, "cluster_key_file": KEY_FILE,
+            "zone": machine.alias,
         }
+        if self.keyed:
+            out["cluster_key_file"] = KEY_FILE
+        return out
 
     def node_config(self, who: Machine | Member) -> dict[str, Any]:
         """Voter config of a member (or the first voter of a machine); includes the autoscaler."""
@@ -170,7 +178,7 @@ class DeployPlan:
         if machine == self.ns_machine:
             nodes["ns"] = {"argv": [self.python, "-m", "bidraft.naming", "--host", "0.0.0.0",
                                     "--port", str(NS_PORT), "--heartbeat-interval", "2",
-                                    "--key-file", KEY_FILE],
+                                    *(["--key-file", KEY_FILE] if self.keyed else [])],
                            "env": env}
         edge_argv = [self.python, "-m", "bidraft.node", "--config", "conf/edge-template.json",
                      "--id", "{node_id}", "--port", "{port}", "--data-dir", "data/{node_id}"]
@@ -210,13 +218,15 @@ class DeployPlan:
             m = self.edge_machine(n)
             nodes["e%d" % n] = entry(m, self.edge_port(n), edge=True, machine=m.alias,
                                      launcher=m.alias)
-        return {
+        out: dict[str, Any] = {
             "nodes": nodes,
             "name_server": entry(self.ns_machine, NS_PORT),
             "launchers": {m.alias: entry(m, LAUNCHER_PORT) for m in self.machines},
-            # next to the file: deploy/generated/cluster.key on the laptop, conf/ on a machine
-            "key_file": "cluster.key",
         }
+        if self.keyed:
+            # next to the file: deploy/generated/cluster.key on the laptop, conf/ on a machine
+            out["key_file"] = "cluster.key"
+        return out
 
     def tunnel_forwards(self, machine: Machine) -> list[tuple[int, int]]:
         """`(local_port, remote_port)` pairs to forward to `machine` (127.0.0.1 on its side)."""

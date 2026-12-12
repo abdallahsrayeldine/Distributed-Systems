@@ -485,3 +485,13 @@ tests' own: two concurrent bidders may outbid each other (`BID_TOO_LOW` is not l
 sleeps are about 15 ms coarse. `tools/measure.py e1|e2|e3|e5` drives these on svm; E2 applies the
 delays again after each restarted voter (rules live in memory) and heals in a `finally`.
 
+## 2026-12-12: S29 no-key baseline and a missed signature
+The user approved the S29 runs as one sequence and asked for a baseline without the key: the old
+numbers had no authentication, so a new sweep alone would mix the group-commit gain with the HMAC
+cost. `deploy.py --no-key` builds a plan with no key path in any config, no `--key-file` for the
+name server or the launchers, no key in cluster.json and no key copied; `down` still tries a signed
+call first, because the launchers still running may come from a keyed deployment. Adding it showed
+that `tools/measure.py` built its own launcher command line without the key (ISSUE-434), so every
+restart after a failover run would have been refused on the keyed cluster. It now follows what the
+last `deploy.py files/sync` wrote, and every saved row records `keyed`.
+
