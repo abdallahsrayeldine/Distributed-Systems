@@ -227,11 +227,13 @@ yet can help elect a leader. The leader accepts a change only when the entry at 
 from its own term (its start-of-term NOOP is committed), which closes the published counterexample
 to single-server changes (Ongaro, raft-dev, 2015).
 **Clock bound (D35, S21)**: `REQUEST_VOTE` (pre-vote and real) carries the candidate's `clock_ms`;
-a voter refuses when `|clock_ms - its now| > max_clock_skew_ms` (default 1000, 0 = off). Every
+a voter refuses when `clock_ms - its now > max_clock_skew_ms` (default 1000, 0 = off): only a
+candidate that is ahead, because a delayed message makes a clock look behind (ISSUE-435, D37). Every
 `APPEND_REPLY` carries the follower's `clock_ms`; the leader estimates the offset as
-`clock_ms - (echo_ms + now) / 2` (Cristian) and, in check-quorum, counts only voters within the
-bound, so a leader whose clock runs away from the majority steps down within about one heartbeat
-and cannot be elected again. Raft's log rules are unchanged. Messages without `clock_ms` are not
+`clock_ms - (echo_ms + now) / 2` (Cristian, error at most half the round trip) and, in check-quorum,
+counts only voters with `|offset| - rtt/2 <= bound`, so a leader whose clock runs away from the
+majority in either direction steps down within about one timeout; a fast node cannot be elected
+again, a slow one can win a vote but not keep leading. Raft's log rules are unchanged. Messages without `clock_ms` are not
 checked. Liveness needs a majority of voters whose clocks agree within the bound.
 
 Wire messages (all carry `type, from, req_id`; names from plan Section 7):

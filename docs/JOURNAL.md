@@ -495,3 +495,14 @@ that `tools/measure.py` built its own launcher command line without the key (ISS
 restart after a failover run would have been refused on the keyed cluster. It now follows what the
 last `deploy.py files/sync` wrote, and every saved row records `keyed`.
 
+## 2026-12-12: S29 first svm run and ISSUE-435
+SSH to melkki failed for a while (the host blocked the laptop after failed logins); it came back with
+the same key. `deploy.py down` stopped the old cluster through the unsigned fallback, the old data
+directories were moved aside (`~/bidraft/data-pre-s29`), and the current code was deployed with the
+key. The first sweep showed group commit at work (about 450 bids/s at 32 workers against 195
+before) and, at 64 workers, a 7 s leaderless gap. The leader stepped down under overload, and then
+voters refused 18 vote requests as clock skew on NTP-synchronised machines: a request that waited
+in a queue carried an old clock reading (ISSUE-435). Votes now refuse only a candidate that is
+ahead; the leader-side check allows for half the round trip (D37). The pre-fix sweep rows are kept
+apart in `results/raw/v1/sweep-pre-435.jsonl`, next to the v1.0 rows.
+

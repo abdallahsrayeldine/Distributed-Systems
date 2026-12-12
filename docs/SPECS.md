@@ -36,7 +36,7 @@ Values marked *tunable* live in config, never in code.
 | ADD_VOTER catch-up | the candidate's commit index (asked with STATUS) within 50 entries of the leader's (`CATCH_UP_SLACK`), else `NOT_CAUGHT_UP` | D35, S28 |
 | Heartbeat | 100 ms, *tunable* | Plan 5.1 |
 | Election timeout | random 500-1000 ms, *tunable* | Plan 5.1 |
-| Clock bound | `max_clock_skew_ms` 1000, *tunable* (0 = off): voters refuse a candidate whose clock is further away; a leader steps down when fewer than a majority of voters (itself included) are within it; offsets from `APPEND_REPLY` (`clock_ms`, Cristian) | D35, S21 |
+| Clock bound | `max_clock_skew_ms` 1000, *tunable* (0 = off): voters refuse a candidate whose clock is more than that **ahead** (delay can only make a reading look behind, ISSUE-435); a leader steps down when fewer than a majority of voters (itself included) are within it in either direction, allowing for the estimate's error (half the round trip); offsets from `APPEND_REPLY` (`clock_ms`, Cristian) | D35, S21; D37 |
 | Persistence | term, vote and log written to disk before replying | Plan 5.1, Raft paper Fig. 2 |
 | Group commit | the leader proposes all writes that arrive in one event-loop turn as one batch: one fsync, one APPEND_ENTRIES round, the same `ts`; followers already fsync once per APPEND_ENTRIES | D35, S24 |
 | Votes | one per term, only for an up-to-date candidate | Plan 5.1 |
