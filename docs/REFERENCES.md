@@ -13,6 +13,7 @@ Entries marked (plan) come from the plan's reference list; others are added when
 
 Read 2026-12-11 for the improvement plan (D34-D36); only general ideas taken:
 - D. Ongaro. *Consensus: Bridging Theory and Practice*, PhD thesis, Stanford, 2014: client sessions (6.3), ReadIndex and follower reads (6.4), single-server membership changes (4.1), pre-vote (9.6).
+- D. Ongaro. "Bug in single-server membership changes", raft-dev mailing list, 10 July 2015 (read 2026-12-12 for the report): the counterexample reproduced in `tests/scenarios/raft/test_membership_change.py` and the fix we use (a leader changes membership only after an entry of its own term is committed): https://groups.google.com/g/raft-dev/c/t4xj6dJTP6E
 - eBay help, "Resolving unpaid items" (4 calendar days to pay, then cancel and second-chance offer): https://www.ebay.com/help/selling/getting-paid/resolving-unpaid-items?id=4137
 - eBay official time and auction end times (For Dummies guide; eBay community posts, anecdotal): https://www.dummies.com/article/technology/notable-websites/ebay/for-seniors-how-to-synchronize-your-clock-with-an-ebay-auction-189655
 - R. Shoup. Scalability best practices: lessons from eBay. InfoQ, 2008 (split by function and horizontally, no 2PC): https://www.infoq.com/articles/ebay-scalability-best-practices
