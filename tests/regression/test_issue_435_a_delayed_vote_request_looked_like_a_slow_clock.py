@@ -1,8 +1,8 @@
 """ISSUE-435: a vote request delayed in a queue looked like a candidate with a slow clock.
 
-Found by the S29 sweep on svm (64 workers): the leader stepped down under overload, and the next
-elections failed for about 7 s; 18 votes and pre-votes were refused as "clock skew" although all
-three machines are NTP-synchronised. A voter compared `|candidate clock - own clock|` with the
+Found by the throughput sweep on svm (64 workers): the leader stepped down under overload, and the
+next elections failed for about 7 s; 18 votes and pre-votes were refused as "clock skew" although
+all three machines are NTP-synchronised. A voter compared `|candidate clock - own clock|` with the
 1000 ms bound, and a request that waited over a second in a queue carried an old reading. Delay can
 only make a clock look slow, and the bound exists against fast clocks (a fast leader drags log time
 ahead and closes auctions early): voters now refuse only a candidate that is ahead. A slow leader is

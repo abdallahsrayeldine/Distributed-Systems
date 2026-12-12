@@ -1,4 +1,4 @@
-"""Deterministic in-process Raft cluster with virtual time (docs/CONTRACTS.md section 4.1).
+"""Deterministic in-process Raft cluster with virtual time.
 
 Flow: ``SimCluster`` owns one ``RaftNode`` per simulated machine, a priority queue of in-flight
 messages and a virtual clock. ``run_for`` / ``run_until`` advance time: messages are delivered at
@@ -168,7 +168,7 @@ class SimCluster:
         node = RaftNode(
             nid, self.voter_ids, sn.storage, send=send, apply=apply,
             rng=rng, config=sn.config, learner=sn.learner,
-            learners=self.learner_ids,   # minus itself and voters (a promoted one, S28)
+            learners=self.learner_ids,   # minus itself and voters (a promoted one)
         )
         node.on_role_change = role_changed
         sn.node = node
@@ -395,7 +395,7 @@ class SimCluster:
 
     def leaders(self) -> list[str]:
         """Ids of all running nodes currently in the LEADER role (stale ones included; a learner
-        promoted by a membership change can lead, S28)."""
+        promoted by a membership change can lead)."""
         return [nid for nid in self.voter_ids + self.learner_ids
                 if (n := self.nodes[nid].node) is not None and n.role is Role.LEADER]
 
@@ -448,7 +448,7 @@ class SimCluster:
         return None if lead is None else self.propose(lead, type, data, req_id)
 
     def propose_config(self, voters: list[str]) -> tuple[str, int | None]:
-        """Membership change through the current leader (D35, S28)."""
+        """Membership change through the current leader."""
         lead = self.leader()
         if lead is None:
             return "NOT_LEADER", None

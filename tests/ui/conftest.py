@@ -22,7 +22,7 @@ SHOTS = Path(__file__).resolve().parent / "screenshots"
 def browser() -> Iterator[Any]:
     """A headless Chromium, or a skip when Playwright / the browser is unavailable.
 
-    Module scoped on purpose (ISSUE-502): while `sync_playwright()` is entered the main thread has
+    Module scoped on purpose: while `sync_playwright()` is entered the main thread has
     a running event loop, which breaks every `asyncio.run` in the tests that run afterwards.
     """
     sync_api = pytest.importorskip("playwright.sync_api")

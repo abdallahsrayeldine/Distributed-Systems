@@ -1,4 +1,4 @@
-"""Client-side load balancing over the name server's SRV-style records (D35, S25).
+"""Client-side load balancing over the name server's SRV-style records.
 
 Role: the local load balancer of the build. There is no balancer process (no extra hop, no new
 single point of failure): the name server gives every record a `priority` (0 = the client's

@@ -3,7 +3,7 @@
 Deploying 5 voters on the svm machines over data directories of an earlier 3 voter run, n1 and n2
 came up before n4 and n5 had registered, gave up waiting after `bootstrap_wait_s` and started from
 the saved 3-voter set, while n3, n4 and n5 had the 5-voter set: two different voter sets in one
-cluster, which is unsafe and left n4 and n5 without a leader. The saved set (ISSUE-401) may only
+cluster, which is unsafe and left n4 and n5 without a leader. The saved set may only
 replace the name server when it has the number of voters the configuration expects.
 """
 from __future__ import annotations

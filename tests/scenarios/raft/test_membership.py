@@ -1,6 +1,6 @@
 """Scenarios: 4- and 5-voter clusters and learners (non-voting edge nodes).
 
-Quorum is floor(n/2)+1 (plan Section 1/8: 4 and 5 voters for the scaling runs). Learners receive
+Quorum is floor(n/2)+1 (4 and 5 voters for the scaling runs). Learners receive
 APPEND_ENTRIES and reply, but never vote, never campaign and are excluded from every quorum
 count (election, commit and check-quorum), and can be added or removed while the cluster runs.
 """

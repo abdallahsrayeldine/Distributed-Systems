@@ -1,4 +1,4 @@
-"""Node process (docs/CONTRACTS.md section 8): config, gateway, leader duties, feed, wiring.
+"""Node process: config, gateway, leader duties, feed, wiring.
 
 Flow: `python -m bidraft.node --config node.json` builds a `Node`, which owns the event loop and
 connects transport, Raft, the state machine, the gateway, the feed, the fault layer and the

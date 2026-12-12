@@ -1,8 +1,8 @@
-"""Clock bound (D35, slice S21): only a node whose clock agrees with a majority may lead.
+"""Clock bound: only a node whose clock agrees with a majority may lead.
 
-Log time is `max(now, last ts)` of the leader (D25), so one leader with a fast clock would push
+Log time is `max(now, last ts)` of the leader, so one leader with a fast clock would push
 every deadline forward for good. With the bound, voters refuse a candidate whose clock is more than
-`max_clock_skew_ms` ahead of their own (only ahead: delay makes a reading look behind, ISSUE-435),
+`max_clock_skew_ms` ahead of their own (only ahead: delay makes a reading look behind),
 and a leader steps down once it cannot count a majority of voters within the bound in either
 direction (offsets from APPEND_REPLY, Cristian's method, allowing for its error). Runs on the
 deterministic simulator; its safety checkers run all the time.
@@ -76,9 +76,9 @@ def test_skew_inside_the_bound_changes_nothing():
 
 
 def test_a_slow_follower_does_not_disturb_the_leader_and_cannot_keep_leading():
-    """A slow clock may win a vote (votes refuse only fast clocks, ISSUE-435), but its own
+    """A slow clock may win a vote (votes refuse only fast clocks), but its own
     check-quorum sees the majority 5 s ahead, so it steps down within one timeout; log time
-    never goes backwards meanwhile (D25)."""
+    never goes backwards meanwhile."""
     c = SimCluster(3, seed=2)
     leader = c.wait_for_leader()
     bad = next(n for n in c.voter_ids if n != leader)

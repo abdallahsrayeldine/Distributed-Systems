@@ -1,4 +1,4 @@
-"""Latency percentiles, event rates and a stopwatch (contract section 6).
+"""Latency percentiles, event rates and a stopwatch.
 
 Role: the numbers shown by the dashboard and reported by the load generator (p50/p95 bid
 latency, bids per second, failover time).
@@ -9,7 +9,7 @@ answered, the node calls `RateCounter.mark` per committed entry, and the failove
 methods return JSON-ready dicts for the STATUS/METRICS messages.
 
 Everything is pure: time comes from an injected `now_ms` callable (integer milliseconds,
-like every timestamp in the system, contract section "Conventions").
+like every timestamp in the system).
 """
 from __future__ import annotations
 
@@ -181,7 +181,7 @@ class Stopwatch:
 
 
 class FailoverWatch:
-    """Failover time as a node sees it: from losing a leader to knowing a new one (ISSUE-408).
+    """Failover time as a node sees it: from losing a leader to knowing a new one.
 
     `observe(leader)` is called once per tick with the leader the node currently knows (or
     None). A tick without leader starts the measurement; the next tick with a leader ends it. If

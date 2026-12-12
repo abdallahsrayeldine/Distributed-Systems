@@ -1,7 +1,7 @@
 // Plain-language wording for results, rejection codes and feed events.
 //
 // The state machine answers with short codes (BID_TOO_LOW ...). The page always shows the code
-// next to a sentence so the operator can match what they see to docs/CONTRACTS.md and the logs.
+// next to a sentence so the operator can match what they see to the logs.
 
 import { fmtClock } from './util.js';
 

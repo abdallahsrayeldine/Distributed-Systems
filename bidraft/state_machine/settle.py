@@ -1,4 +1,4 @@
-"""Candidate ordering and settlement pricing (docs/CONTRACTS.md 3.4, 3.5; decisions D09, D15).
+"""Candidate ordering and settlement pricing (3.5).
 
 Flow: at CLOSE ``state.py`` calls ``build_candidates`` to fix, once and for all, who is asked to
 pay and in what order. Each SETTLE then calls ``settlement_price`` / ``expected_payment_id`` for
@@ -32,7 +32,7 @@ def expected_payment_id(auction_id: str, attempt: int) -> str:
 
 def settlement_price(auction: Auction, attempt: int) -> int:
     """Credits charged at ``attempt``: the visible price for the leader (attempt 0), otherwise
-    the fallback candidate's own highest standing amount (D09)."""
+    the fallback candidate's own highest standing amount."""
     if attempt == 0:
         return auction.price
     return auction.max[auction.candidates[attempt]]

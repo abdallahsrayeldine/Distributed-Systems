@@ -1,7 +1,7 @@
 """Client side of the name server: register, heartbeat, look up, wait for the voters.
 
-Role: used by every node at start-up (bootstrap, plan Section 4: "each one registers with the
-name server and waits until three voters are listed, then starts Raft with that list") and by
+Role: used by every node at start-up (bootstrap: each one registers with the
+name server and waits until the expected voters are listed, then starts Raft with that list) and by
 users to find nodes. If the name server is down, calls raise `ConnectionError`/`TimeoutError`;
 a running node simply keeps its Raft peers (the system survives a name-server crash).
 """
@@ -22,7 +22,7 @@ class NameClient:
                  faults: Any = None, logger: Any = None,
                  auth: Authenticator | None = None) -> None:
         """`self_id` is the caller's node or user id (goes in the `from` field). Nodes pass the
-        cluster key as `auth` (REGISTER and HEARTBEAT need a MAC, D35); users have none."""
+        cluster key as `auth` (REGISTER and HEARTBEAT need a MAC); users have none."""
         self.self_id = self_id
         self._timeout = timeout_s
         self._seq = 0
@@ -46,7 +46,7 @@ class NameClient:
         return bool(reply.get("ok"))
 
     async def heartbeat(self, node_id: str, load: float | None = None) -> bool:
-        """Heartbeat (with the node's load, D35); False means the name server forgot this node
+        """Heartbeat (with the node's load); False means the name server forgot this node
         (register again)."""
         fields: dict[str, Any] = {} if load is None else {"load": load}
         reply = await self._ask("HEARTBEAT", node_id=node_id, **fields)

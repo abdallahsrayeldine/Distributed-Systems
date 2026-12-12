@@ -1,4 +1,4 @@
-"""The Raft consensus node (docs/CONTRACTS.md section 4, plan Section 5.1).
+"""The Raft consensus node.
 
 Flow: a driver (the simulator in tests, the asyncio node in production) calls ``tick(now_ms)``
 regularly and ``receive(src, msg, now_ms)`` for every incoming Raft message; the node answers
@@ -11,19 +11,19 @@ Implemented on top of the Raft paper (Ongaro & Ousterhout, "In Search of an Unde
 Consensus Algorithm"):
 
 * leader election with randomised timeouts drawn from the injected ``rng`` (5.2);
-* **pre-vote** (decision D26, Ongaro's thesis 9.6) so a partitioned node cannot inflate terms and
+* **pre-vote** (Ongaro's thesis 9.6) so a partitioned node cannot inflate terms and
   depose a healthy leader when it reconnects, together with the "leader stickiness" rule of the
   thesis (4.2.3): a server that heard from a leader within the minimum election timeout refuses
   to vote;
-* **check-quorum** (D16): a leader that has not heard from a majority of voters within
+* **check-quorum**: a leader that has not heard from a majority of voters within
   ``election_timeout_max_ms`` steps down, so a minority-side leader stops accepting bids;
 * log replication with ``conflict_index`` fast backtracking (5.3);
 * commit only of current-term entries by counting replicas (5.4.2), with a NOOP appended on
   election so older entries become committed quickly;
-* a monotone ``ts`` on every entry (D25);
+* a monotone ``ts`` on every entry;
 * **learners**: non-voting edge nodes that only receive APPEND_ENTRIES; they never campaign and
   never count towards a quorum;
-* **single-server membership change** (D35, S28; thesis 4.1): a ``CONFIG`` entry holds the whole
+* **single-server membership change** (thesis 4.1): a ``CONFIG`` entry holds the whole
   voter set and takes effect when it is appended, committed or not; the voter set is the latest
   ``CONFIG`` in the log (else the start-up set) and falls back when such an entry is truncated. A
   leader accepts one change at a time, only after the NOOP of its term is committed (the published
@@ -50,7 +50,7 @@ from bidraft.raft.storage import Storage
 
 __all__ = ["CONFIG", "RaftConfig", "RaftNode", "Role", "Storage"]
 
-#: Entry type of a membership change (D35, S28): ``data = {"voters": [sorted ids]}``.
+#: Entry type of a membership change: ``data = {"voters": [sorted ids]}``.
 CONFIG = "CONFIG"
 #: Answers of ``propose_config``.
 CONFIG_OK = "OK"
@@ -67,17 +67,17 @@ class Role(str, Enum):
 
 @dataclass
 class RaftConfig:
-    """Tunable timing and batching values (docs/SPECS.md, Raft section)."""
+    """Tunable timing and batching values (Raft section)."""
 
     heartbeat_ms: int = 100
     election_timeout_min_ms: int = 500
     election_timeout_max_ms: int = 1000
     max_entries_per_append: int = 64
-    #: Clock bound (D35, S21): a voter refuses a candidate whose clock differs from its own by
+    #: Clock bound: a voter refuses a candidate whose clock differs from its own by
     #: more than this, and a leader steps down when it cannot count a majority of voters within
     #: it. 0 switches the bound off.
     max_clock_skew_ms: int = 1000
-    #: Edges pull (D35, S26): False = the leader no longer sends APPEND_ENTRIES to learners;
+    #: Edges pull: False = the leader no longer sends APPEND_ENTRIES to learners;
     #: they fetch committed entries from a voter (`committed_entries`, `install_committed`).
     #: The Raft core keeps push as its default; the node process turns it off.
     push_to_learners: bool = True
@@ -212,7 +212,7 @@ class RaftNode:
         """
         peers: dict[str, dict[str, Any]] = {}
         if self.role is Role.LEADER:
-            for p in self._push_peers():   # learners that pull are not replicated to (S26)
+            for p in self._push_peers():   # learners that pull are not replicated to
                 heard = self._last_heard.get(p)
                 peers[p] = {
                     "match_index": self._match_index.get(p, 0),
@@ -307,14 +307,14 @@ class RaftNode:
         """Leader only: append a new entry and start replicating it; ``None`` if not leader.
 
         ``ts = max(now_ms, last_log_ts)`` keeps log time monotone even if this leader's clock is
-        behind the previous leader's (decision D25).
+        behind the previous leader's.
         """
         indexes = self.propose_many([(type, data, req_id)], now_ms)
         return None if indexes is None else indexes[0]
 
     def propose_many(self, items: Sequence[tuple[str, dict[str, Any], str]],
                      now_ms: int) -> list[int] | None:
-        """Group commit (D35, S24): append several ``(type, data, req_id)`` entries with **one**
+        """Group commit: append several ``(type, data, req_id)`` entries with **one**
         durable write and one round of APPEND_ENTRIES. All get the same monotone ``ts``.
         Returns their indexes, or ``None`` if this node is not the leader."""
         if self.role is not Role.LEADER or not self._started:
@@ -338,7 +338,7 @@ class RaftNode:
             self._send_append(p, now_ms)
         return [e.index for e in entries]
 
-    # ------------------------------------------------------------------ ReadIndex (D35, S23)
+    # ------------------------------------------------------------------ ReadIndex
     def heartbeat_now(self, now_ms: int) -> int | None:
         """Leader: send a heartbeat (or pending entries) to every peer at once (ReadIndex round)
         and return the round's id, to pass to ``leadership_confirmed``; None if not leader.
@@ -347,7 +347,7 @@ class RaftNode:
         (``<node>-<seq>``) only grow, so every earlier message has a smaller number and only
         answers to this round (or later ones) confirm it. Rounds are not told apart by the
         millisecond clock, where an earlier heartbeat can share the read's millisecond
-        (ISSUE-428)."""
+       ."""
         if self.role is not Role.LEADER:
             return None
         self._now = now_ms
@@ -366,7 +366,7 @@ class RaftNode:
         acks = 1 + sum(1 for p in self._voter_peers() if self._acked_seq.get(p, -1) >= round_id)
         return acks >= self.quorum
 
-    # ------------------------------------------------------------------ edges pull (D35, S26)
+    # ------------------------------------------------------------------ edges pull
     def committed_entries(self, from_index: int, max_n: int) -> list[LogEntry]:
         """Up to ``max_n`` committed entries from ``from_index`` (any voter may serve them:
         committed entries never change, 5.4.3)."""
@@ -388,7 +388,7 @@ class RaftNode:
         index starts at 0). ``term``/``leader`` are the voter's view, used to forward writes.
         Returns the number of new entries."""
         if not self.is_learner:
-            return 0   # e.g. a FETCH answer that arrives just after we became a voter (S28)
+            return 0   # e.g. a FETCH answer that arrives just after we became a voter
         self._now = now_ms
         if term > self.term:
             self._become_follower(term, now_ms)
@@ -427,11 +427,11 @@ class RaftNode:
 
     def pushed_recently(self, now_ms: int) -> bool:
         """True if a leader sent us APPEND_ENTRIES within the minimum election timeout (an edge
-        being promoted then stops pulling, so only one source writes its log; S28)."""
+        being promoted then stops pulling, so only one source writes its log)."""
         last = self._last_leader_contact
         return last is not None and now_ms - last < self.config.election_timeout_min_ms
 
-    # ------------------------------------------------------------------ membership (D35, S28)
+    # ------------------------------------------------------------------ membership
     def propose_config(self, voters: Sequence[str], now_ms: int) -> tuple[str, int | None]:
         """Leader: append a ``CONFIG`` entry with the new voter set. Returns ``("OK", index)`` or
         an error code and None: ``NOT_LEADER``; ``TERM_NOT_READY`` (the NOOP of this term is not
@@ -468,7 +468,7 @@ class RaftNode:
 
     def _former_voters(self) -> set[str]:
         """Nodes that were voters in the start-up set or an earlier CONFIG of our log but are
-        not now: removed voters stay learners (S28), also after a restart."""
+        not now: removed voters stay learners, also after a restart."""
         ever = set(self._base_voters)
         for i in range(1, self._config_index):
             e = self._log.entry(i)
@@ -507,7 +507,7 @@ class RaftNode:
         """After the voter set changed: become a learner or a follower, and (leader) start
         tracking new voters and keep sending to removed ones until the change commits."""
         removed = set(old) - set(self.voters) - {self.node_id}
-        self._learners |= removed          # a removed voter stays as a learner (S28)
+        self._learners |= removed          # a removed voter stays as a learner
         if self.role is Role.LEADER:
             for v in self.voters:
                 if v != self.node_id and v not in self._next_index:
@@ -547,14 +547,14 @@ class RaftNode:
 
     def _push_peers(self) -> list[str]:
         """Who the leader sends APPEND_ENTRIES to: other voters, plus learners unless they pull
-        (``RaftConfig.push_to_learners``, D35)."""
+        (``RaftConfig.push_to_learners``)."""
         if self.config.push_to_learners:
             return self._peers()
         return self._voter_peers() + sorted(self._leaving)
 
     def _peers(self) -> list[str]:
         """Everyone the leader sends APPEND_ENTRIES to: other voters, removed voters until their
-        removal commits (S28), then learners."""
+        removal commits, then learners."""
         return self._voter_peers() + sorted(self._leaving - self._learners) + sorted(self._learners)
 
     def _new_req_id(self) -> str:
@@ -589,7 +589,7 @@ class RaftNode:
             self.on_role_change(self.role, self.term)
 
     def _in_lease(self, now_ms: int) -> bool:
-        """Do we believe a live leader exists? (leader stickiness, thesis 4.2.3 / D26).
+        """Do we believe a live leader exists? (leader stickiness, thesis 4.2.3).
 
         True for a leader, and for a node that accepted an APPEND_ENTRIES within the minimum
         election timeout. Such a node refuses pre-votes and higher-term vote requests.
@@ -624,7 +624,7 @@ class RaftNode:
     def _clock_within_bound(self, clock_ms: Any, now_ms: int) -> bool:
         """True unless a candidate's clock reading is ahead of ours by more than the bound (or the
         check is off, or no reading was sent). Only "ahead" counts: a message that waited in a
-        queue carries an old reading, so delay makes a clock look behind, never ahead (ISSUE-435).
+        queue carries an old reading, so delay makes a clock look behind, never ahead.
         A fast clock is the danger (it drags log time ahead); a slow leader is caught by the
         leader-side check (`_peer_clock_ok`)."""
         bound = self.config.max_clock_skew_ms
@@ -644,7 +644,7 @@ class RaftNode:
 
     def _peer_clock_ok(self, peer: str) -> bool:
         """True unless ``peer``'s last estimated offset exceeds the bound by more than the
-        estimate's error (half its round trip, ISSUE-435); both directions count here."""
+        estimate's error (half its round trip); both directions count here."""
         bound = self.config.max_clock_skew_ms
         est = self._clock_offset.get(peer)
         return bound == 0 or est is None or abs(est[0]) - est[1] <= bound
@@ -668,7 +668,7 @@ class RaftNode:
         self._last_sent.pop(peer, None)
 
     def _append_local(self, type: str, data: dict[str, Any], req_id: str, now_ms: int) -> int:
-        """Leader appends one entry: ts monotone (D25), durable before it is replicated."""
+        """Leader appends one entry: ts monotone, durable before it is replicated."""
         entry = LogEntry(
             index=self.last_index + 1, term=self.term, type=type,
             ts=max(now_ms, self._log.last_ts), req_id=req_id, data=dict(data),
@@ -680,7 +680,7 @@ class RaftNode:
 
     # ------------------------------------------------------------------ elections
     def _start_prevote(self, now_ms: int) -> None:
-        """Election timeout: ask for pre-votes at term+1 without changing any state (D26)."""
+        """Election timeout: ask for pre-votes at term+1 without changing any state."""
         if self.is_learner:
             return
         self._reset_election_timer(now_ms)
@@ -732,9 +732,9 @@ class RaftNode:
             self._send_append(p, now_ms)
 
     def _on_request_vote(self, src: str, msg: dict[str, Any], now_ms: int) -> None:
-        """Handle REQUEST_VOTE and pre-vote probes (5.2, 5.4.1, D26).
+        """Handle REQUEST_VOTE and pre-vote probes (5.2, 5.4.1).
 
-        Learners answer too (S28): only candidates that count us as a voter ask, and that
+        Learners answer too: only candidates that count us as a voter ask, and that
         happens when we were just added and have not stored the CONFIG entry yet."""
         cand = str(msg["candidate_id"])
         term = int(msg["term"])
@@ -823,7 +823,7 @@ class RaftNode:
         self.stats["appends_sent"] += 1
         if entries:
             # Pipelining: assume delivery and move on, so the next proposal sends only what is new
-            # instead of every unacknowledged entry again (ISSUE-402). A lost message makes the
+            # instead of every unacknowledged entry again. A lost message makes the
             # follower reject, and the rejection path below rewinds to its `conflict_index`.
             self._next_index[peer] = nxt + len(entries)
         self._send(peer, rpc.append_entries(
@@ -902,9 +902,9 @@ class RaftNode:
                 self._leaving.clear()
 
     def _check_quorum(self, now_ms: int) -> None:
-        """D16: step down if a majority of voters was not heard within the maximum timeout.
+        """Check-quorum: step down if a majority of voters was not heard within the maximum timeout.
 
-        Clock bound (D35, S21): a voter whose last reported clock differs from ours by more than
+        Clock bound: a voter whose last reported clock differs from ours by more than
         ``max_clock_skew_ms`` does not count, so a leader whose clock runs away from the majority
         stops stamping log entries within about one heartbeat."""
         window = self.config.election_timeout_max_ms

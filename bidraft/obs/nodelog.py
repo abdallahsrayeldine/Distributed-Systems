@@ -1,4 +1,4 @@
-"""NodeLog: append-only JSON-lines event log of one node, plus a reader (contract section 6).
+"""NodeLog: append-only JSON-lines event log of one node, plus a reader.
 
 Role: the single place where a node records what happened (role changes, elections, commits,
 injected faults, connection changes). The checker, the dashboard (LOG_TAIL) and the report

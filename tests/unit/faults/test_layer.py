@@ -232,5 +232,5 @@ def test_broken_logger_does_not_change_behaviour():
 def test_rules_are_not_shared_between_instances_or_persisted():
     first = FaultLayer()
     fault(first, "partition", targets=["n2"])
-    restarted = FaultLayer()  # a restarted node starts healed (contract section 5)
+    restarted = FaultLayer()  # a restarted node starts healed
     assert restarted.on_send("n2", MSG) == 0.0

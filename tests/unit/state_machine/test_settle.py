@@ -1,4 +1,4 @@
-"""SETTLE (CONTRACTS.md 3.5, decisions D09/D15): payment, fallback to the next candidate,
+"""SETTLE: payment, fallback to the next candidate,
 unsold outcomes, stale attempts, duplicate payment ids and money conservation."""
 from __future__ import annotations
 

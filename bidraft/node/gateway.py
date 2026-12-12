@@ -1,6 +1,6 @@
 """Gateway: turns client write requests into log entries and answers when they commit.
 
-Role (CONTRACTS 8): CREATE_AUCTION, DEPOSIT and PLACE_BID arrive at any node.
+Role: CREATE_AUCTION, DEPOSIT and PLACE_BID arrive at any node.
 * A voter that is not the leader answers `NOT_LEADER` and names the leader.
 * An edge node forwards the request to the leader and relays the answer.
 * The leader first checks the replicated idempotency table or the client's session (a resend of
@@ -8,10 +8,10 @@ Role (CONTRACTS 8): CREATE_AUCTION, DEPOSIT and PLACE_BID arrive at any node.
   entry and replies when that log index has been applied, with the state machine's result and
   the log index. If leadership is lost first it answers `NOT_LEADER`; after `timeout_s` it
   answers `TIMEOUT`, and the client resends the same request id, which is safe.
-* Early reject (D35, S24): the leader, and an edge before forwarding, answer a bid that can never
+* Early reject: the leader, and an edge before forwarding, answer a bid that can never
   succeed (`AuctionState.early_reject`: auction closed, bidder is the seller, or below the price
   plus increment) at once, without a log entry and without an `index`.
-* Group commit (D35, S24): writes that arrive in the same event-loop turn are proposed together
+* Group commit: writes that arrive in the same event-loop turn are proposed together
   with one `RaftNode.propose_many` (one fsync, one APPEND_ENTRIES round).
 
 Flow: `Node` handler -> `Gateway.handle_write` -> `_propose` (batch) -> `_flush` ->
@@ -35,9 +35,9 @@ Forward = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 def to_entry(msg: dict[str, Any], default_increment: int) -> tuple[str, dict[str, Any]]:
-    """Map a client message to `(entry type, entry data)` (CONTRACTS section 2).
+    """Map a client message to `(entry type, entry data)`.
 
-    A session write's `acked` (lowest sequence number the client still waits for, D35) is copied
+    A session write's `acked` (lowest sequence number the client still waits for) is copied
     into the entry so every replica drops the same acknowledged answers."""
     etype, data = _entry_fields(msg, default_increment)
     acked = msg.get("acked")
@@ -85,7 +85,7 @@ class Gateway:
         self.inflight_count = 0
         self.stats = {"writes": 0, "proposed": 0, "replayed": 0, "not_leader": 0, "timeouts": 0,
                       "early_rejects": 0, "batches": 0, "max_batch": 0}
-        # Group commit (D35, S24): writes that arrive in the same event-loop turn are proposed
+        # Group commit: writes that arrive in the same event-loop turn are proposed
         # together, so they share one fsync and one round of APPEND_ENTRIES.
         self._batch: list[tuple[str, dict[str, Any], str]] = []
         self._batch_futs: dict[str, asyncio.Future[int | None]] = {}
@@ -149,7 +149,7 @@ class Gateway:
         """Answer one write request (see the module docstring)."""
         self.stats["writes"] += 1
         if str(msg["req_id"]).startswith(RESERVED_PREFIXES):
-            # Leader-internal ids (ISSUE-101): refuse before anything reaches the log.
+            # Leader-internal ids: refuse before anything reaches the log.
             return {"type": "RESULT", "from": self.node_id, "req_id": "%s-res" % msg["req_id"],
                     "ok": False, "code": "INVALID",
                     "data": {"reason": "req_id is reserved for leader entries"}}
@@ -162,7 +162,7 @@ class Gateway:
             self.inflight_count -= 1
 
     def _precheck(self, rid: str, msg: dict[str, Any]) -> dict[str, Any] | None:
-        """A stored answer for a resend, or an early rejection (D35, S24), or None."""
+        """A stored answer for a resend, or an early rejection, or None."""
         stored = self.state.stored_result(rid)
         if stored is not None:
             self.stats["replayed"] += 1

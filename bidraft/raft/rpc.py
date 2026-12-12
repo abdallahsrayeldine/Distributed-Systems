@@ -1,4 +1,4 @@
-"""Builders for the four Raft wire messages (docs/CONTRACTS.md section 4, plan Section 7).
+"""Builders for the four Raft wire messages.
 
 Flow: ``RaftNode`` builds every outgoing message here so the dict shape lives in one place:
 REQUEST_VOTE / VOTE (elections and pre-votes) and APPEND_ENTRIES / APPEND_REPLY (replication and
@@ -22,8 +22,8 @@ def request_vote(
     sender: str, req_id: str, term: int, last_log_index: int, last_log_term: int, prevote: bool,
     clock_ms: int | None = None,
 ) -> dict[str, Any]:
-    """REQUEST_VOTE; with ``prevote`` true it is the D26 pre-vote probe (term = current + 1).
-    ``clock_ms`` is the candidate's clock, checked against the voter's (D35, clock bound)."""
+    """REQUEST_VOTE; with ``prevote`` true it is the pre-vote probe (term = current + 1).
+    ``clock_ms`` is the candidate's clock, checked against the voter's (clock bound)."""
     msg: dict[str, Any] = {
         "type": REQUEST_VOTE, "from": sender, "req_id": req_id, "term": term,
         "candidate_id": sender, "last_log_index": last_log_index,
@@ -63,7 +63,7 @@ def append_reply(
 ) -> dict[str, Any]:
     """APPEND_REPLY; ``conflict_index`` lets the leader skip a whole conflicting term at once.
     ``clock_ms`` is the follower's clock; with ``echo_ms`` the leader estimates the offset
-    between the two clocks (Cristian's method; D35, clock bound)."""
+    between the two clocks (Cristian's method, clock bound)."""
     msg: dict[str, Any] = {
         "type": APPEND_REPLY, "from": sender, "req_id": req_id, "reply_to": reply_to,
         "term": term, "success": success, "match_index": match_index,

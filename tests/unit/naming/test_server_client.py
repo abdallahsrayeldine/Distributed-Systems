@@ -1,6 +1,6 @@
 """Name server and client over real localhost sockets.
 
-Covers the bootstrap flow of plan Section 4 (wait until three voters are listed), expiry of a
+Covers the bootstrap flow (wait until three voters are listed), expiry of a
 silent node, re-registration after the name server forgot a node, and the behaviour when the
 name server is down.
 """
@@ -134,7 +134,7 @@ def test_calls_fail_cleanly_when_the_name_server_is_down():
 
 
 def test_zone_survives_a_name_server_that_forgot_the_node_and_load_sets_the_weight():
-    """D35, S25: keep_alive re-registers with the zone, and heartbeats carry the load."""
+    """keep_alive re-registers with the zone, and heartbeats carry the load."""
     async def scenario():
         server = await started(interval_s=0.05)
         client = NameClient("n1", "127.0.0.1", server.bound_port, timeout_s=0.5)

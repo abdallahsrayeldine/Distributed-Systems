@@ -1,6 +1,6 @@
 """Cluster description file used by the CLI and the dashboard (addresses, tunnels).
 
-Role: our laptop cannot reach the svm machines directly (S0b), so users reach nodes through SSH
+Role: our laptop cannot reach the svm machines directly, so users reach nodes through SSH
 port forwards. `cluster.json` lists every node with its real address and, optionally, the local
 address of its tunnel; `resolve()` prefers the tunnel. A `NOT_LEADER` reply names the leader by id,
 and this file turns that id into something the laptop can connect to.
@@ -8,7 +8,7 @@ and this file turns that id into something the laptop can connect to.
 Format: `{"nodes": {"n1": {"host": "128.214.11.91", "port": 47001, "local": "127.0.0.1:47101"}},
 "name_server": {"host": "...", "port": 47002, "local": "127.0.0.1:47102"},
 "launchers": {"svm-11": {"host": "...", "port": 47003, "local": "127.0.0.1:47103"}},
-"key_file": "deploy/generated/cluster.key"}`. `key_file` (optional, D35/S27) is the operator's
+"key_file": "deploy/generated/cluster.key"}`. `key_file` (optional) is the operator's
 cluster key: tools that load this file sign their messages, so FAULT and launcher commands work
 on an authenticated cluster; relative paths are relative to the cluster.json file.
 """

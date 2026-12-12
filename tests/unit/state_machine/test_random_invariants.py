@@ -1,5 +1,5 @@
 """Property-style test: thousands of seeded random valid/invalid entries, invariants checked
-after every single step (CONTRACTS.md 3.1-3.5, SPECS.md safety invariants 2-4).
+after every single step (safety invariants 2-4).
 
 Checked after each entry: money conserved (sum of balances moves only by accepted DEPOSITs);
 at most one outcome per auction and it never changes; status only moves forward; price <= leader's

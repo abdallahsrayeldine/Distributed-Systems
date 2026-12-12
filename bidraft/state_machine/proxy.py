@@ -1,4 +1,4 @@
-"""Bid acceptance and proxy-bid pricing (docs/CONTRACTS.md 3.2).
+"""Bid acceptance and proxy-bid pricing.
 
 Flow: ``AuctionState._apply_bid`` validates the entry and the auction status, then asks
 ``evaluate_bid`` what the bid would do. This module is pure: it reads an ``Auction`` and returns

@@ -1,4 +1,4 @@
-"""Result of applying one log entry, and the error codes (docs/CONTRACTS.md sections 3 and 3.2).
+"""Result of applying one log entry, and the error codes.
 
 Flow: ``AuctionState.apply(entry)`` returns a ``Result``. The gateway turns it into the RESULT
 reply for the client, the feed turns ``Result.events`` into EVENT messages, and the leader looks at
@@ -16,7 +16,7 @@ from typing import Any
 OK = "OK"
 SETTLE_RETRY = "SETTLE_RETRY"  # payer could not pay, next candidate is up (ok=True)
 
-# Rejection codes (ok=False). The first eight are fixed by CONTRACTS.md 3.2-3.5.
+# Rejection codes (ok=False). The first eight are the original contract.
 AUCTION_NOT_FOUND = "AUCTION_NOT_FOUND"
 AUCTION_CLOSED = "AUCTION_CLOSED"
 BID_TOO_LOW = "BID_TOO_LOW"
@@ -27,7 +27,7 @@ TOO_EARLY = "TOO_EARLY"
 STALE_ATTEMPT = "STALE_ATTEMPT"
 # Added by this implementation (see README): SETTLE before the auction was closed.
 NOT_CLOSED = "NOT_CLOSED"
-# Client sessions (D35): the client already acknowledged this request's answer, so the entry can
+# Client sessions: the client already acknowledged this request's answer, so the entry can
 # only be an old copy of a retry; it is not applied.
 STALE_REQUEST = "STALE_REQUEST"
 

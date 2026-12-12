@@ -22,7 +22,7 @@ class Dashboard:
                  poll_interval_s: float = 1.0, keepalive_s: float = KEEPALIVE_S,
                  static_root: Path = DEFAULT_ROOT, show_secrets: bool = False) -> None:
         """`port=0` picks a free port (see `port` after `start()`). `show_secrets`: the admin
-        log tail shows proxy maxima (hidden by default, D35)."""
+        log tail shows proxy maxima (hidden by default)."""
         self.host = host
         self.backend = Backend(cluster, data_dir=data_dir, confirmed_file=confirmed_file,
                                poll_interval_s=poll_interval_s, show_secrets=show_secrets)

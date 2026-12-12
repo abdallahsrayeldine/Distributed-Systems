@@ -1,4 +1,4 @@
-"""Every error code of CONTRACTS.md 3.2-3.5, table-driven.
+"""Every error code of the state machine, table-driven.
 
 Checks the code, ``ok=False``, empty events, the data the contract promises, and that the state
 (apart from the idempotency table) is untouched by a rejection.
@@ -65,7 +65,7 @@ def _with_bid() -> Harness:
         ("SETTLE", {"auction_id": "a1", "attempt": "0", "payment_id": "pay-a1-0"}),
         ("SETTLE", {"auction_id": "a1", "attempt": 0, "payment_id": "wrong"}),
         ("SETTLE", {"auction_id": "a1", "attempt": 1, "payment_id": "pay-a1-0"}),
-        ("EXTEND", {"auction_id": "a1"}),  # reserved, unused (V07)
+        ("EXTEND", {"auction_id": "a1"}),  # reserved, unused
         ("NO_SUCH_TYPE", {}),
     ],
 )

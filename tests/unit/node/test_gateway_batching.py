@@ -1,4 +1,4 @@
-"""Gateway group commit and early reject (D35, S24) on a one-voter node.
+"""Gateway group commit and early reject on a one-voter node.
 
 Writes that arrive in the same event-loop turn go to Raft as one ``propose_many`` (one fsync);
 a resend of an id already in the batch shares its entry; a bid that can never succeed is

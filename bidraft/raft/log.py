@@ -1,4 +1,4 @@
-"""In-memory Raft log with 1-based indexing (docs/CONTRACTS.md section 4).
+"""In-memory Raft log with 1-based indexing.
 
 Flow: ``RaftNode`` keeps its log in a ``RaftLog``. Every mutation is mirrored to the injected
 ``Storage`` by the node *before* any message that depends on it is sent (Raft paper Figure 2,
@@ -40,7 +40,7 @@ class RaftLog:
 
     @property
     def last_ts(self) -> int:
-        """Timestamp of the last entry, 0 for an empty log (keeps ``ts`` monotone, D25)."""
+        """Timestamp of the last entry, 0 for an empty log (keeps ``ts`` monotone)."""
         return self._entries[-1].ts if self._entries else 0
 
     def entry(self, index: int) -> LogEntry | None:

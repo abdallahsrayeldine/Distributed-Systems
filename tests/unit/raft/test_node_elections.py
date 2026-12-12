@@ -1,7 +1,7 @@
 """Unit tests of ``RaftNode`` election rules: votes, pre-vote, persistence, learners, check-quorum.
 
 Each test drives one node by hand (see ``harness.Rig``) and checks one rule from the Raft paper
-or from decisions D16/D26.
+or from check-quorum and pre-vote.
 """
 import pytest
 
@@ -214,7 +214,7 @@ def test_after_check_quorum_node_grants_votes_again():
 
 
 def test_learner_never_campaigns_answers_votes_and_adopts_leader_term():
-    """A learner answers vote requests since S28 (a just-added voter may not have stored its
+    """A learner answers vote requests (a just-added voter may not have stored its
     CONFIG yet; thesis 4.1); only candidates that count it as a voter ask. It never campaigns."""
     rig = Rig(node_id="e1", learner=True)
     assert rig.node.role is Role.LEARNER

@@ -1,4 +1,4 @@
-"""Leader duties: close auctions at their deadline and settle them (plan Sections 3 and 5.2).
+"""Leader duties: close auctions at their deadline and settle them.
 
 Role: only the leader appends CLOSE and SETTLE entries, so they appear once in the log and not
 once per node. Every tick the leader asks the state machine which auctions are due and which

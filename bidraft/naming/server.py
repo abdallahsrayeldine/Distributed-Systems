@@ -1,6 +1,6 @@
 """The name server process: REGISTER, HEARTBEAT, LOOKUP over the JSON transport.
 
-Role: plan Section 4. One fixed process on a high port. It stores addresses only and never
+Role: one fixed process on a high port. It stores addresses only and never
 says which node leads (followers answer NOT_LEADER). Started by `python -m bidraft.naming`.
 Called by: `NameClient` in nodes and users. Uses `Registry` for the data and
 `transport.MessageServer` for the sockets.
@@ -26,7 +26,7 @@ class NameServer:
                  clock_ms: Callable[[], int] | None = None, node_id: str = "ns",
                  auth: Authenticator | None = None) -> None:
         """`port=0` picks a free port. `clock_ms` is injectable for tests. With `auth`, REGISTER
-        and HEARTBEAT need the cluster key (D35, S27); LOOKUP stays open to users."""
+        and HEARTBEAT need the cluster key; LOOKUP stays open to users."""
         self.node_id = node_id
         self.registry = Registry(heartbeat_interval_s)
         self._clock = clock_ms or (lambda: int(time.monotonic() * 1000))

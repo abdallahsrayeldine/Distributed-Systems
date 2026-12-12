@@ -44,7 +44,7 @@ def test_a_refused_but_committed_bid_is_throughput(monkeypatch: pytest.MonkeyPat
 
 
 def test_an_early_rejected_bid_is_counted_apart(monkeypatch: pytest.MonkeyPatch) -> None:
-    """S24 (D35): the gateway refuses a hopeless bid before the log (no index); the load
+    """the gateway refuses a hopeless bid before the log (no index); the load
     generator reports it as `early_rejected` and keeps it out of `logged_latency_ms`."""
     async def early(self: UserClient, *_a: Any, **_k: Any) -> dict[str, Any]:
         await asyncio.sleep(0.01)

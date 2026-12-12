@@ -1,12 +1,12 @@
-"""Pure registry of running nodes with heartbeat expiry (plan Section 4).
+"""Pure registry of running nodes with heartbeat expiry.
 
 Role: the data structure behind the name server. It has no sockets and no clock of its own:
 every call passes `now_ms`, so tests control time exactly. `NameServer` (server.py) wraps it.
 
-A record mimics a DNS SRV record (decision D07): target host, port, priority, weight and a
+A record mimics a DNS SRV record: target host, port, priority, weight and a
 time to live of at most 60 seconds. A node that misses three heartbeats is removed.
 
-Local load balancing (D35, S25): a node registers with its `zone` and reports its `load` (watchers
+Local load balancing: a node registers with its `zone` and reports its `load` (watchers
 plus writes in flight) in every heartbeat. A `LOOKUP` that names the client's zone gets
 `priority` 0 for nodes in that zone and 1 for the others (no zone given: 0 for all), and every
 record's `weight` falls as the node's load rises (`weight_for`). Clients order the records by the
@@ -16,8 +16,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-MAX_TTL_S = 60          # plan Section 4: "a time to live of at most 60 seconds"
-MISSED_HEARTBEATS = 3   # plan Section 4: "a node that misses three heartbeats is removed"
+MAX_TTL_S = 60          # a record lives at most 60 seconds
+MISSED_HEARTBEATS = 3   # a node that misses three heartbeats is removed
 ROLES = ("voter", "edge")
 FULL_WEIGHT = 100       # weight of an idle node
 LOAD_HALF = 10.0        # load at which a node gets half the weight of an idle one

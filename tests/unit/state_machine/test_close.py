@@ -1,4 +1,4 @@
-"""CLOSE (CONTRACTS.md 3.4): deadline re-check, no-bid unsold, candidate order, double CLOSE."""
+"""CLOSE: deadline re-check, no-bid unsold, candidate order, double CLOSE."""
 from __future__ import annotations
 
 import pytest

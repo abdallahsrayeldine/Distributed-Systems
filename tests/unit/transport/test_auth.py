@@ -1,4 +1,4 @@
-"""Unit tests of message authentication (D35, S27): signing, checking, key files."""
+"""Unit tests of message authentication: signing, checking, key files."""
 from __future__ import annotations
 
 import os

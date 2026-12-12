@@ -6,8 +6,8 @@ runs a steady bid load, and records for each bid the time from sending it to a w
 its BID event. Sender and watchers run in this one process, so the clocks are the same and no
 clock synchronisation between machines is involved.
 
-Placement: round robin over `nodes` (default), or with `srv=True` the client-side load balancer
-of D35/S25: one LOOKUP at the name server (with the watchers' `zone`), then each watcher takes the
+Placement: round robin over `nodes` (default), or with `srv=True` the client-side load balancer:
+one LOOKUP at the name server (with the watchers' `zone`), then each watcher takes the
 first node of an RFC 2782 order (seeded), restricted to `nodes` when given. `per_node` reports
 where the watchers went.
 """

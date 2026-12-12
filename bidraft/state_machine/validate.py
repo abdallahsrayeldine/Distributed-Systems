@@ -1,4 +1,4 @@
-"""Strict field extraction for entry payloads (docs/CONTRACTS.md 3.2, code ``INVALID``).
+"""Strict field extraction for entry payloads (code ``INVALID``).
 
 Flow: first step of every ``_apply_*`` handler in ``state.py``. Each getter returns the typed value
 or ``None`` when the field is missing or of the wrong type, so a handler can reject with

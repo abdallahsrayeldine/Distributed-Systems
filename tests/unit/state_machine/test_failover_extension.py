@@ -1,4 +1,4 @@
-"""Failover extension (D35, slice S22): a new leader's NOOP gives open auctions the window again.
+"""Failover extension: a new leader's NOOP gives open auctions the window again.
 
 Nobody can bid between the old leader's last entry and the new leader's NOOP, so an auction that
 ends inside the anti-sniping window after the NOOP (or that is already overdue because the old

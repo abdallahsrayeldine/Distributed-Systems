@@ -1,4 +1,4 @@
-"""Live feed: committed events pushed to watchers (plan Section 5.2, CONTRACTS 8).
+"""Live feed: committed events pushed to watchers.
 
 Role: the state machine returns `events` for every applied entry; the feed buffers them (so a
 watcher can resume with `since`) and pushes each one as `EVENT {index, seq, event}` to every
@@ -85,7 +85,7 @@ class Feed:
         """
         sub = Subscriber(auction_id, send, is_closed, self._queue_size)
         # The replay is read lazily from the (append-only) buffer by the sender task, so it may be
-        # far longer than the live queue (ISSUE-404); events published meanwhile go to the queue,
+        # far longer than the live queue; events published meanwhile go to the queue,
         # which is only drained after the replay, so order is kept and nothing is doubled.
         sub.replay = (bisect_right(self._indexes, since), len(self._events))
         self._subs.append(sub)

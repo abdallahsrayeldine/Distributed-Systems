@@ -1,6 +1,6 @@
 """ISSUE-434: `tools/measure.py` sent launcher commands without the cluster key.
 
-Found while preparing S29: since S27 every launcher on svm checks a MAC on its commands, but
+Found while preparing the measurements: every launcher on svm checks a MAC on its commands, but
 `measure.ctl` (used to restart a killed voter after each failover run and to start and stop
 edges for the fan-out) built `bidraft.launcher.ctl` without `--key-file`, so every such call would
 have been refused with `UNAUTHENTICATED` and the run would have stopped after its first kill. It now

@@ -1,4 +1,4 @@
-"""Exact summary statistics for a list of latency samples (nearest-rank percentiles, ISSUE-308)."""
+"""Exact summary statistics for a list of latency samples (nearest-rank percentiles)."""
 from __future__ import annotations
 
 from typing import Any

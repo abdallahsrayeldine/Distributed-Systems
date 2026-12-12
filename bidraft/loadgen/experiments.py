@@ -1,4 +1,4 @@
-"""Experiments of the improvement plan (S29, `docs/IMPROVEMENT_PLAN.md` section 5).
+"""Experiments E1-E5: distant users, voters in other regions, edge reads, failover deadlines.
 
 Regions are simulated, and every result says so: a distant user is a client with `sim_rtt_ms`
 (each request waits half of it before sending and half after the reply), and voters "in other
@@ -10,7 +10,7 @@ regions" get FAULT `delay_to` rules between them (the fault layer delays node-to
 - E3 `edge_reads`: fast and fresh reads at an edge right after a write through the leader:
   latency and how often a fast read misses the write (a fresh read must never miss it).
 - E5 `deadline_failover`: the leader is killed just before a deadline; bids sent during the
-  outage are judged after the new leader's NOOP extends the auction (D35, S22).
+  outage are judged after the new leader's NOOP extends the auction.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ async def deadline_probe(cluster: Cluster, margins_ms: list[int], per_margin: in
                          entry: list[str] | None = None) -> dict[str, Any]:
     """E1: one short auction per probe; the bidder (with the simulated round trip) sends one bid
     `margin` ms before the deadline by the leader's clock. A bid is late when its log entry's
-    time is at or after the deadline (`AUCTION_CLOSED`, CONTRACTS 3.3)."""
+    time is at or after the deadline (`AUCTION_CLOSED`)."""
     seller = UserClient("e1-seller", cluster, entry, request_timeout_s=3.0)
     bidder = UserClient("e1-bidder", cluster, entry, request_timeout_s=3.0,
                         sim_rtt_ms=sim_rtt_ms)
@@ -188,7 +188,7 @@ async def deadline_failover(cluster: Cluster, kill: Callable[[str], Awaitable[No
                             entry: list[str] | None = None) -> dict[str, Any]:
     """E5: create an auction with no bids, kill the leader `lead_ms` before its deadline, then
     let `bidders` bid (retrying through the election). Without the failover extension every one
-    of them would be late; with it (V14) the new leader's NOOP moves the deadline to 60 s after
+    of them would be late; with it the new leader's NOOP moves the deadline to 60 s after
     itself and the bids count. A run where CLOSE committed before the kill is marked invalid."""
     ops = UserClient("e5-ops", cluster, entry, request_timeout_s=2.0)
     events: list[dict[str, Any]] = []

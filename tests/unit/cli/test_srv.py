@@ -1,4 +1,4 @@
-"""Client-side load balancing (D35, S25): RFC 2782 order over the name server's records, and a
+"""Client-side load balancing: RFC 2782 order over the name server's records, and a
 name server that is optional for users (fallback to `cluster.json` order, tunnel addresses kept).
 """
 from __future__ import annotations

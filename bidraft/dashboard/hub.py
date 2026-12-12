@@ -3,7 +3,7 @@
 Role: the dashboard opens a single `UserClient.watch("*")` stream to one node (not one per
 browser tab), keeps the last events in a ring buffer and pushes each new one to the queues of
 the connected Server-Sent-Events clients. Events are ordered and de-duplicated by
-`(index, seq)` (plan Section 5.2); a browser that reconnects with `Last-Event-ID` is replayed
+`(index, seq)`; a browser that reconnects with `Last-Event-ID` is replayed
 the buffered events after that id.
 
 Fail-over: `UserClient.watch` reconnects to the *same* node forever, so the hub supervises it.

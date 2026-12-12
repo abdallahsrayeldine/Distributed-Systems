@@ -1,4 +1,4 @@
-"""Edges pull committed entries from a voter (D35, S26) on a real localhost cluster.
+"""Edges pull committed entries from a voter on a real localhost cluster.
 
 The leader sends no APPEND_ENTRIES to edges; an edge long-polls FETCH at a voter, switches voter
 when its source dies, re-applies its stored log after a restart, and drops a tail that push

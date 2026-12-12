@@ -1,4 +1,4 @@
-"""Edges pull (D35, S26) in the Raft core: with `push_to_learners=False` the leader sends nothing
+"""Edges pull in the Raft core: with `push_to_learners=False` the leader sends nothing
 to learners; voters hand out committed entries only; a learner installs them in order, applies
 up to the voter's commit index (also entries it already held, after a restart) and drops a tail
 left over from push replication."""
@@ -92,7 +92,7 @@ def test_a_conflicting_last_entry_is_dropped_one_at_a_time():
 
 
 def test_only_learners_install():
-    """A voter ignores installs (a FETCH answer can arrive just after a promotion, S28)."""
+    """A voter ignores installs (a FETCH answer can arrive just after a promotion)."""
     rig = Rig()
     assert rig.node.install_committed([entry(1, 1)], 1, 1, None, 0) == 0
     assert rig.node.last_index == 0

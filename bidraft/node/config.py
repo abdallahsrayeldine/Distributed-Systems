@@ -1,8 +1,8 @@
-"""Node configuration file (docs/CONTRACTS.md section 8).
+"""Node configuration file.
 
 Role: one JSON file per node process says who the node is, where it listens, where its data
 lives and how it finds its peers. Node identity comes from this file and never from the hostname
-(all three svm machines report the same hostname, D20).
+(all three svm machines report the same hostname).
 
 Example:
 `{"id": "n1", "role": "voter", "host": "128.214.11.91", "port": 47001, "data_dir": "data/n1",
@@ -44,8 +44,8 @@ class NodeConfig:
     bootstrap_wait_s: float = 3.0    # a node that joined before waits this long for the name server
     seed: int | None = None
     autoscale: dict[str, Any] = field(default_factory=dict)
-    zone: str = ""                   # failure domain label (D35, S25): one svm machine per zone
-    cluster_key_file: str = ""       # HMAC key file (D35, S27); empty: messages are not signed
+    zone: str = ""                   # failure domain label: one svm machine per zone
+    cluster_key_file: str = ""       # HMAC key file; empty: messages are not signed
 
     def __post_init__(self) -> None:
         """Reject configurations that can never work."""

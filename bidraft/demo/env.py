@@ -40,7 +40,7 @@ class DemoEnv:
     stop_ns: Hook | None = None          # stop / start the name server (None: not available)
     start_ns: Hook | None = None
     auction_s: float = 75.0              # length of a normal demo auction
-    snipe_s: float = 60.0                # anti-sniping window of the nodes (V07)
+    snipe_s: float = 60.0                # anti-sniping window of the nodes
     margin_s: float = 8.0                # how far past the start the anti-sniping bid is placed
     autoscale: bool = False              # the cluster runs with the demo autoscaler thresholds
     say: Callable[[str], None] = print

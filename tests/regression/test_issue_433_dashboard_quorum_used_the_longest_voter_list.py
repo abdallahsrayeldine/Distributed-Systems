@@ -1,9 +1,9 @@
 """ISSUE-433: after a membership change the dashboard's quorum tile could show the old voter set.
 
-Found while checking S28 against the dashboard: `Backend._summarise` took the longest `voters`
-list any node reported. After a voter is removed (3 -> 2), a node that has not received the
-`CONFIG` entry yet still lists three, so the tile said "needs 2 of 3". The voter set now comes
-from the ready leader, else from the node with the newest `config_index`.
+Found while checking membership changes against the dashboard: `Backend._summarise` took the
+longest `voters` list any node reported. After a voter is removed (3 -> 2), a node that has not
+received the `CONFIG` entry yet still lists three, so the tile said "needs 2 of 3". The voter set
+now comes from the ready leader, else from the node with the newest `config_index`.
 """
 import pytest
 

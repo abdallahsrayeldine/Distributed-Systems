@@ -11,7 +11,7 @@ time replay deterministically. Checked properties:
 * **Committed entries are never lost or changed**: every entry that any node has committed stays
   byte-identical on every node that holds that index, is never truncated, is present in the log
   of every later leader (Leader Completeness) and is stored on a majority of voters (of the
-  voter set in force at that index or of a later one, since a membership change, S28, can move
+  voter set in force at that index or of a later one, since a membership change can move
   the counting to the new set before the entry is spread further).
 * **State-machine safety**: the same index is applied everywhere with the same entry, in order
   per node, and the state of a node equals the replay of the committed prefix.
@@ -165,7 +165,7 @@ class InvariantChecker:
                     log_configs: dict[str, list[tuple[int, list[str]]]]) -> list[list[str]]:
         """Voter sets a leader may have counted ``entry`` (index ``idx``) with: the committed set
         in force at ``idx``, and any later CONFIG in a log that holds ``entry`` (a leader counts
-        with its newest CONFIG, committed or not, S28). Only sets whose members all have logs."""
+        with its newest CONFIG, committed or not). Only sets whose members all have logs."""
         in_force = [v for at, v in committed_configs if at <= idx][-1]
         later = [v for n, cfgs in log_configs.items()
                  if len(logs[n]) >= idx and logs[n][idx - 1] == entry

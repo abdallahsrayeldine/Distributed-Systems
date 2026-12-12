@@ -94,7 +94,6 @@ class Request:
             value = json.loads(self.body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             # RecursionError is not a ValueError: a body of 30000 '[' would otherwise escape
-            # (the same trap as ISSUE-301 on the transport).
             raise HttpError(400, "BAD_JSON",
                             "body is not valid JSON (%s)" % type(exc).__name__) from None
         if not isinstance(value, dict):

@@ -27,7 +27,7 @@ pytestmark = pytest.mark.scenario
 
 @pytest.fixture(autouse=True)
 def short_anti_snipe_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real window is 60 s (V07); scenarios that wait for a close need it short."""
+    """The real window is 60 s; scenarios that wait for a close need it short."""
     monkeypatch.setattr("bidraft.state_machine.state.ANTI_SNIPE_WINDOW_MS", 800)
 
 
@@ -166,7 +166,7 @@ def test_isolating_the_leader_through_the_api_moves_leadership_and_heal_restores
     async def body(cluster: LocalCluster, dash: Dashboard) -> None:
         state = await wait_state(dash, lambda s: s["has_leader"], "a leader")
         old = state["leader"]
-        # a rule on one node only is enough to cut it off in both directions (ISSUE-501)
+        # a rule on one node only is enough to cut it off in both directions
         out = (await http(dash.port, "POST", "/api/fault",
                           body={"node": old, "action": "isolate"})).json()
         assert out["ok"] and sorted(out["state"]["partition"]) == sorted(

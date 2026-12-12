@@ -3,7 +3,7 @@
 Role: the multiprocess tests (and later the demo smoke test) start `python -m bidraft.naming` and
 `python -m bidraft.node` as separate processes, kill them with SIGKILL (TerminateProcess on
 Windows) and start them again on the same data directory, like the demo does on the svm machines.
-Processes are tracked by their own `Popen` handles, never found by name (ISSUE-006).
+Processes are tracked by their own `Popen` handles, never found by name.
 """
 from __future__ import annotations
 

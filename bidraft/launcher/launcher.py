@@ -1,8 +1,8 @@
 """The launcher: spawn, kill and restart node processes on one machine; serves the messages.
 
-Role: decision D06. One small stdlib process per machine, started by hand once. The dashboard
-sends SPAWN / KILL / RESTART / LIST (deviation V04); the leader's autoscaler sends START_EDGE /
-STOP_EDGE (plan Section 4, Table "Edge node"). Process handling is in `procs.py`.
+Role: one small stdlib process per machine, started by hand once. The dashboard
+sends SPAWN / KILL / RESTART / LIST; the leader's autoscaler sends START_EDGE /
+STOP_EDGE. Process handling is in `procs.py`.
 
 Config file (JSON): `{"run_dir": "run", "nodes": {"n1": {"argv": [...], "cwd": ".", "env": {}}},
 "edge_argv": ["python", "-m", "bidraft.node", "--id", "{node_id}", "--port", "{port}", ...]}`.
@@ -23,7 +23,7 @@ NODE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 
 
 def valid_node_id(node_id: object) -> bool:
-    """A plain name: it becomes part of file names in the run directory (ISSUE-415)."""
+    """A plain name: it becomes part of file names in the run directory."""
     return isinstance(node_id, str) and NODE_ID_RE.fullmatch(node_id) is not None
 
 
@@ -120,7 +120,7 @@ class LauncherServer:
     def __init__(self, launcher: Launcher, host: str = "0.0.0.0", port: int = 47003,
                  node_id: str = "launcher", auth: Authenticator | None = None) -> None:
         """`port=0` picks a free port. With `auth` every launcher command needs the cluster key
-        (D35, S27)."""
+       ."""
         self.launcher = launcher
         self.node_id = node_id
         self._seq = 0

@@ -74,7 +74,7 @@ def test_remove():
     assert reg.remove("n1") is True and reg.remove("n1") is False
 
 
-# ------------------------------------------------------------- zones and load (D35, S25)
+# ------------------------------------------------------------- zones and load
 def test_priority_follows_the_clients_zone():
     reg = make()
     reg.register("n1", "voter", "h1", 1, now_ms=0, zone="za")

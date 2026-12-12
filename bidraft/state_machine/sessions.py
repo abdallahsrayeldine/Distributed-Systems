@@ -1,4 +1,4 @@
-"""Client sessions: exactly-once writes with bounded memory (Raft thesis 6.3; D35, ISSUE-427).
+"""Client sessions: exactly-once writes with bounded memory (Raft thesis 6.3).
 
 A client request id of the form ``<client>#<seq>`` belongs to a *session*. ``client`` is chosen once
 per client process (the user name plus a random part, see `bidraft.cli.client`), and ``seq`` counts
@@ -14,7 +14,7 @@ ask for again:
 
 Every rule reads only the entry and the state, so all replicas agree. Ids without ``#`` (the
 leader's ``close:``/``settle:`` ids, older clients, logs written before sessions) keep the plain
-request table of V09.
+request table.
 """
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Message authentication (D35, S27): HMAC-SHA256 with one cluster key.
+"""Message authentication: HMAC-SHA256 with one cluster key.
 
 Role: without it anyone who can reach a port could send Raft messages, `FAULT` rules or launcher
 `KILL`s. With a key configured, every message a `PeerClient` or `MessageServer` sends carries
@@ -6,7 +6,7 @@ Role: without it anyone who can reach a port could send Raft messages, `FAULT` r
 `auth`) and `ts`. A receiver with the key accepts a message of a node or control type
 (`AUTH_TYPES`) only with a valid MAC no older than `MAX_AGE_MS` (a captured message cannot be
 replayed later); user messages (writes, QUERY, SUBSCRIBE, STATUS, LOOKUP) stay open, because
-users have no key (plan scope: no user authentication). Clients with the key also check every
+users have no key (users are not authenticated). Clients with the key also check every
 reply. Without a key nothing changes (local tests and the laptop demo).
 
 What it is not: no encryption (the operator and the network inside the cluster are trusted, and
@@ -35,7 +35,7 @@ KEY_BYTES = 32
 #: Node-to-node and control messages: they need a valid MAC when the receiver has a key.
 AUTH_TYPES = frozenset({
     "REQUEST_VOTE", "VOTE", "APPEND_ENTRIES", "APPEND_REPLY",      # Raft
-    "FETCH", "READ_INDEX",                                          # node to node (D35)
+    "FETCH", "READ_INDEX",                                          # node to node
     "FAULT", "ADD_VOTER", "REMOVE_VOTER",                           # operator control
     "REGISTER", "HEARTBEAT",                                        # name server
     "SPAWN", "KILL", "RESTART", "START_EDGE", "STOP_EDGE", "LIST",  # launcher

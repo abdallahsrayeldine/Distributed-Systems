@@ -22,7 +22,7 @@ pytestmark = pytest.mark.scenario
 
 @pytest.fixture(autouse=True)
 def short_anti_snipe_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real window is 60 s (V07); tests that wait for a close need it short."""
+    """The real window is 60 s; tests that wait for a close need it short."""
     monkeypatch.setattr("bidraft.state_machine.state.ANTI_SNIPE_WINDOW_MS", 500)
 
 
@@ -91,7 +91,7 @@ def test_follower_redirects_and_leader_hint_is_followed(tmp_path: Path) -> None:
             client = c.client("alice", entry=[follower])
             r = await client.write("DEPOSIT", user="alice", amount=5)
             assert r["ok"]
-            # leadership may have moved on a slow machine (ISSUE-409): compare with the leader now
+            # leadership may have moved on a slow machine: compare with the leader now
             current = c.leader()
             assert client.last_node != follower or (current and current.cfg.id == follower)
             assert client.last_node in c.voter_ids
@@ -123,7 +123,7 @@ def test_resent_request_id_is_applied_once(tmp_path: Path) -> None:
 
 def test_session_resend_is_applied_once_and_acked_answers_are_dropped_everywhere(
         tmp_path: Path) -> None:
-    """D35: a resend of a session id gets the stored answer; `acked` reaches every replica."""
+    """a resend of a session id gets the stored answer; `acked` reaches every replica."""
     async def scenario() -> None:
         c = LocalCluster(tmp_path)
         await c.start()
@@ -316,7 +316,7 @@ def test_client_request_ids_reserved_for_the_leader_are_refused_before_the_log(
 
 def test_leader_killed_just_before_a_deadline_gives_bidders_the_window_again(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """D35/S22: the new leader's NOOP extends an auction that would end inside the window, so a
+    """the new leader's NOOP extends an auction that would end inside the window, so a
     bid sent after the original deadline (while there was no leader) still counts."""
     monkeypatch.setattr("bidraft.state_machine.state.ANTI_SNIPE_WINDOW_MS", 5000)
 
@@ -354,7 +354,7 @@ def test_leader_killed_just_before_a_deadline_gives_bidders_the_window_again(
 
 
 def test_fresh_reads_never_return_stale_data(tmp_path: Path) -> None:
-    """D35/S23 ReadIndex: a lagging follower and a cut-off leader refuse a fresh read rather than
+    """ReadIndex: a lagging follower and a cut-off leader refuse a fresh read rather than
     answer with old data; once caught up, followers and edges answer fresh reads themselves."""
     async def scenario() -> None:
         c = LocalCluster(tmp_path, edges=1, commit_timeout_s=1.0)
@@ -393,7 +393,7 @@ def test_fresh_reads_never_return_stale_data(tmp_path: Path) -> None:
 
 def test_concurrent_bids_are_group_committed_and_hopeless_ones_never_reach_the_log(
         tmp_path: Path) -> None:
-    """S24: many clients bidding at once share durable writes (group_commits < proposals) and
+    """many clients bidding at once share durable writes (group_commits < proposals) and
     a bid below the price is refused by the gateway without a log entry; the checker passes."""
     async def scenario() -> None:
         c = LocalCluster(tmp_path)
@@ -427,7 +427,7 @@ def test_concurrent_bids_are_group_committed_and_hopeless_ones_never_reach_the_l
 
 
 def test_an_edge_refuses_a_hopeless_bid_without_asking_the_leader(tmp_path: Path) -> None:
-    """S24: early reject also runs on an edge node before it forwards."""
+    """early reject also runs on an edge node before it forwards."""
     async def scenario() -> None:
         c = LocalCluster(tmp_path, edges=1)
         await c.start()

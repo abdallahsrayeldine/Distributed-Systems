@@ -1,6 +1,6 @@
 """ISSUE-428: ReadIndex counted an answer to a heartbeat sent before the read began.
 
-Found by the S23 scenario `test_fresh_reads_never_return_stale_data`, which failed about one run in
+Found by the scenario `test_fresh_reads_never_return_stale_data`, which failed about one run in
 four on the laptop: a leader cut off from every peer still confirmed a fresh read. Flow:
 `Node.read_index` -> `RaftNode.heartbeat_now` -> wait for confirmation. Rounds were told apart by
 the millisecond clock: a heartbeat sent at ms T, answered and processed within the same ms, had

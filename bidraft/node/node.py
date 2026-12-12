@@ -1,9 +1,9 @@
 """The node process: wires transport, Raft, state machine, gateway, feed, faults and naming.
 
-Role (CONTRACTS 8, plan Sections 4 and 5): one `Node` is one voter or edge process. It owns the
+Role: one `Node` is one voter or edge process. It owns the
 only clock and the only event loop; Raft itself is clock-free and is driven from `_tick_loop` with
 wall-clock milliseconds (log timestamps are leader wall-clock time, so deadlines mean the same on
-every machine; the state machine never reads a clock, D25).
+every machine; the state machine never reads a clock).
 
 Flow of a request: `MessageServer` -> `_handle` -> Raft message (sync, ordered) or client request
 (async task) -> `Gateway` / read handlers / `Feed`. Flow of a commit: Raft applies an entry to
@@ -48,11 +48,11 @@ from bidraft.transport.server import MessageServer, Reply
 DUTY_PERIOD_MS = 50
 AUTOSCALE_PERIOD_MS = 1000
 REFRESH_PERIOD_S = 1.0
-FETCH_WAIT_MS = 500            # edges pull (D35, S26): how long a voter holds an empty FETCH
+FETCH_WAIT_MS = 500            # edges pull: how long a voter holds an empty FETCH
 MAX_FETCH_WAIT_MS = 2000
 EDGE_LOAD_MAX_AGE_S = 10.0     # a load an edge sent with FETCH counts for this long
 MAX_LOG_TAIL = 500
-#: ADD_VOTER (D35, S28): the candidate's commit index may trail the leader's by at most this
+#: ADD_VOTER: the candidate's commit index may trail the leader's by at most this
 #: many entries; the rest arrives with the first APPEND_ENTRIES after the change.
 CATCH_UP_SLACK = 50
 
@@ -67,8 +67,8 @@ class Node:
         self.addrs: dict[str, tuple[str, int]] = {}
         self.roles: dict[str, str] = {}
         self.raft: RaftNode | None = None
-        self._read_seq = 0                       # READ_INDEX request ids (fresh reads, D35)
-        self.zones: dict[str, str] = {cfg.id: cfg.zone}   # node id -> zone (D35, S25)
+        self._read_seq = 0                       # READ_INDEX request ids (fresh reads)
+        self.zones: dict[str, str] = {cfg.id: cfg.zone}   # node id -> zone
         self.ns_loads: dict[str, float] = {}     # load per node from the name-server records
         self._fetch_loads: dict[str, tuple[float, float]] = {}   # edge -> (load, monotonic)
         self._applied_wake = asyncio.Event()     # set (and replaced) after every apply
@@ -99,8 +99,8 @@ class Node:
         self.autoscale_cfg = AutoscaleConfig.from_dict(cfg.autoscale)
         self.autoscaler = Autoscaler(self.autoscale_cfg)
         self.launcher_client: PeerClient | None = None
-        self.auth: Authenticator | None = None   # cluster key (D35, S27), set in start()
-        self.ns_role = cfg.role   # role registered with the name server; follows membership (S28)
+        self.auth: Authenticator | None = None   # cluster key, set in start()
+        self.ns_role = cfg.role   # role registered with the name server; follows membership
         self.scale_log: list[dict[str, Any]] = []   # recent autoscaler actions (STATUS)
         self._edge_launcher: dict[str, int] = {}
         self._starting: set[str] = set()
@@ -152,7 +152,7 @@ class Node:
         """Apply a full name-server lookup: learn the records and forget edge nodes that left.
 
         Voters are never forgotten (the saved voter set must survive a name-server gap); an
-        edge that is no longer listed stops being a learner (ISSUE-414).
+        edge that is no longer listed stops being a learner.
         """
         self._learn(records)
         alive = {str(r["node_id"]) for r in records}
@@ -171,7 +171,7 @@ class Node:
         data = Path(cfg.data_dir)
         data.mkdir(parents=True, exist_ok=True)
         self.log = NodeLog(data / "events.jsonl", cfg.id, self._context)
-        # The same layer must feed the client (outgoing) and the server (incoming): ISSUE-501.
+        # The same layer must feed the client (outgoing) and the server (incoming).
         self.faults = FaultLayer(cfg.id, self.log.log)
         self.auth = Authenticator.from_file(cfg.cluster_key_file or None)
         self.client = PeerClient(self.resolve, cfg.id, self.faults, logger=self.log.log,
@@ -186,7 +186,7 @@ class Node:
         storage = FileStorage(data)
         logged = self._logged_voters(storage)
         if logged is not None:
-            # our log already holds a membership change (S28): register with the role it gives
+            # our log already holds a membership change: register with the role it gives
             # us, not the one in the config file (a removed voter, a promoted edge)
             self.ns_role = VOTER if cfg.id in logged else EDGE
             self.roles[cfg.id] = self.ns_role
@@ -204,7 +204,7 @@ class Node:
         assert self.raft is not None
         if not self.raft.config.push_to_learners:
             # every node: it idles while the node is a voter, so a voter removed by a membership
-            # change (S28) keeps up as a learner, and a promoted edge stops pulling
+            # change keeps up as a learner, and a promoted edge stops pulling
             self._tasks.append(asyncio.ensure_future(self._fetch_loop()))
         if cfg.name_server is not None:
             self._tasks.append(asyncio.ensure_future(self._refresh_loop()))
@@ -260,12 +260,12 @@ class Node:
         return None
 
     async def _bootstrap(self, logged: list[str] | None = None) -> list[str]:
-        """Find the start-up voter set: from the name server (plan Section 4) or the static list.
+        """Find the start-up voter set: from the name server or the static list.
 
         A node that has joined before keeps the voter set in `bootstrap.json`; if the name server
-        does not answer within `bootstrap_wait_s` it starts from that (ISSUE-401). A node that has
+        does not answer within `bootstrap_wait_s` it starts from that. A node that has
         never joined cannot know its peers and waits for the name server. ``logged`` is the voter
-        set of the latest CONFIG in our log (S28): Raft takes the voters from the log then, so the
+        set of the latest CONFIG in our log: Raft takes the voters from the log then, so the
         start-up set only has to be the one the cluster began with.
         """
         cfg = self.cfg
@@ -297,7 +297,7 @@ class Node:
         self.ns = ns
         saved = self._load_bootstrap()
         if saved is not None and len(saved["voters"]) != cfg.expected_voters:
-            # a set from a cluster of another size (ISSUE-412): never start from it
+            # a set from a cluster of another size: never start from it
             self._emit("saved_voter_set_ignored", saved=saved["voters"],
                        expected=cfg.expected_voters)
             saved = None
@@ -337,7 +337,7 @@ class Node:
 
     async def _rejoin_after_change(self, ns: NameClient, saved: dict[str, Any] | None,
                                    logged: list[str]) -> list[str]:
-        """Restart of a node whose log holds a membership change (S28).
+        """Restart of a node whose log holds a membership change.
 
         Addresses come from the saved file and, if the name server answers within
         `bootstrap_wait_s`, from a lookup; the heartbeats register us later otherwise. The
@@ -368,7 +368,7 @@ class Node:
             return False
 
     async def _reregister(self, ns: NameClient) -> None:
-        """Register again with the current role (after a membership change, S28)."""
+        """Register again with the current role (after a membership change)."""
         await self._try_register(ns)
 
     def _bootstrap_path(self) -> Path:
@@ -400,7 +400,7 @@ class Node:
         cfg = self.cfg
         assert self.client is not None
         client = self.client
-        # Edges pull committed entries from a voter (D35, S26) unless the config says push.
+        # Edges pull committed entries from a voter unless the config says push.
         tunables: dict[str, Any] = {"push_to_learners": False, **cfg.raft}
         raft_cfg = RaftConfig(**tunables)
         raft = RaftNode(
@@ -427,7 +427,7 @@ class Node:
         raft = self.raft
         if raft is None or raft.is_learner:
             return
-        edges = set(self._edge_ids()) - set(raft.voters)   # a promoted edge is a voter (S28)
+        edges = set(self._edge_ids()) - set(raft.voters)   # a promoted edge is a voter
         for e in edges - set(raft.learners):
             raft.add_learner(e)
         if self.cfg.name_server is not None:
@@ -440,7 +440,7 @@ class Node:
         """Apply one committed entry to the state machine and log it for the checker."""
         result = self.state.apply(entry)
         # Running hash of the applied entries: STATUS reports it as `digest`. Hashing the whole
-        # state per STATUS stalled the event loop for over a second (ISSUE-405); equal
+        # state per STATUS stalled the event loop for over a second; equal
         # (applied, hash) on two nodes means the same entries in the same order: the same state.
         line = json.dumps(entry.to_dict(), sort_keys=True, separators=(",", ":"))
         self._applied_hash = hashlib.sha256((self._applied_hash + line).encode()).hexdigest()
@@ -452,7 +452,7 @@ class Node:
         """After every apply: wake writers, publish events, update metrics."""
         assert self.gateway is not None and self.duties is not None
         wake, self._applied_wake = self._applied_wake, asyncio.Event()
-        wake.set()                                   # long-polling FETCH requests (D35, S26)
+        wake.set()                                   # long-polling FETCH requests
         self.gateway.on_applied(entry, result)
         self.duties.applied(entry)
         if result.events and not result.duplicate:
@@ -470,7 +470,7 @@ class Node:
             self.gateway.on_role_change(role, term)
         want = EDGE if role is Role.LEARNER else VOTER
         if want != self.ns_role:
-            # a membership change made us a voter or a learner (D35, S28): tell the name server
+            # a membership change made us a voter or a learner: tell the name server
             self.ns_role = want
             self.roles[self.cfg.id] = want
             if self.ns is not None:
@@ -512,16 +512,16 @@ class Node:
         voter_loads = {self.cfg.id: self.load()}
         voter_loads.update({p: raft.peer_load.get(p, 0.0) for p in raft.voters
                             if p != self.cfg.id})
-        # only `eN` learners: a voter removed by a membership change is a learner too (S28)
+        # only `eN` learners: a voter removed by a membership change is a learner too
         edge_loads = {e: self._edge_load(e) for e in raft.learners if is_edge_id(e)}
         action = self.autoscaler.decide(voter_loads, edge_loads, now)
         if action is not None:
             self._tasks.append(asyncio.ensure_future(self._scale(action[0], action[1])))
 
     def _edge_load(self, edge: str) -> float:
-        """Load of an edge node for the autoscaler. With pull (D35, S26) the leader hears from
+        """Load of an edge node for the autoscaler. With pull the leader hears from
         an edge only if the edge fetches from it, so the name-server record (whose heartbeats
-        carry the load, S25) is the main source. An unknown load is infinite: an edge nobody
+        carry the load) is the main source. An unknown load is infinite: an edge nobody
         has heard about is never taken for idle and stopped."""
         raft = self.raft
         assert raft is not None
@@ -538,7 +538,7 @@ class Node:
         launchers = self.autoscale_cfg.launchers
         try:
             if kind == "start":
-                # a promoted edge is a voter now (S28): its id stays taken
+                # a promoted edge is a voter now: its id stays taken
                 existing = sorted(set(self.raft.learners) | set(self.raft.voters)
                                   | self._starting)
                 edge_id = self.autoscaler.next_edge_id(existing)
@@ -655,7 +655,7 @@ class Node:
         else:
             await reply(self._result(False, "UNSUPPORTED", {"type": kind}))
 
-    # ------------------------------------------------------------------ membership (D35, S28)
+    # ------------------------------------------------------------------ membership
     async def _membership(self, kind: str, target: Any) -> dict[str, Any]:
         """Leader: add or remove one voter (Raft thesis 4.1, one change at a time).
 
@@ -713,7 +713,7 @@ class Node:
             return None
         return max(0, raft.commit_index - commit)
 
-    # ------------------------------------------------------------------ edges pull (D35, S26)
+    # ------------------------------------------------------------------ edges pull
     async def _serve_fetch(self, msg: dict[str, Any]) -> dict[str, Any]:
         """Voter: answer an edge's FETCH with committed entries after `prev_index`.
 
@@ -752,7 +752,7 @@ class Node:
         return self._result(True, "OK", {**view, "entries": [e.to_dict() for e in entries]})
 
     def _fetch_sources(self) -> list[str]:
-        """Voters to fetch from, best first: same zone first (S25), then the others; without a
+        """Voters to fetch from, best first: same zone first, then the others; without a
         zone the start is spread by the edge's id so edges do not all pick the same voter."""
         assert self.raft is not None
         voters = [v for v in sorted(self.raft.voters) if v in self.addrs and v != self.cfg.id]
@@ -764,14 +764,14 @@ class Node:
         return voters[start:] + voters[:start]
 
     async def _fetch_loop(self) -> None:
-        """Edge: keep pulling committed entries from a voter (D35, S26). A source that fails,
+        """Edge: keep pulling committed entries from a voter. A source that fails,
         or has nothing new three times in a row, is replaced by the next one."""
         raft, client = self.raft, self.client
         assert raft is not None and client is not None
         turn = empty = 0
         while not self.stop_event.is_set():
             if not raft.is_learner or raft.pushed_recently(self.now()):
-                await asyncio.sleep(0.2)      # a voter, or a leader is sending us entries (S28)
+                await asyncio.sleep(0.2)      # a voter, or a leader is sending us entries
                 continue
             sources = self._fetch_sources()
             if not sources:
@@ -816,7 +816,7 @@ class Node:
                     turn, empty = turn + 1, 0
 
     async def read_index(self) -> int | None:
-        """Leader: ReadIndex (Raft thesis 6.4, D35/S23). Note the commit index, send one heartbeat
+        """Leader: ReadIndex (Raft thesis 6.4). Note the commit index, send one heartbeat
         round and wait until a majority answered a message sent after that; None if this node is
         not a ready leader or loses leadership or the round times out."""
         raft, gateway = self.raft, self.gateway
@@ -897,7 +897,7 @@ class Node:
     # ------------------------------------------------------------------ introspection
 
     def status(self) -> dict[str, Any]:
-        """STATUS data (CONTRACTS 8)."""
+        """STATUS data."""
         raft = self.raft
         assert raft is not None and self.gateway is not None
         s = raft.status()
@@ -918,7 +918,7 @@ class Node:
             "address": {"host": self.cfg.host, "port": self.port},
             "autoscale": {"enabled": self.autoscale_cfg.enabled, "recent": list(self.scale_log)},
             "zone": self.cfg.zone, "fetch_source": self.fetch_source,
-            "now_ms": self.now(),   # the node's clock, for Cristian offsets (S29, E1)
+            "now_ms": self.now(),   # the node's clock, for Cristian offsets (E1)
         }
 
     def metrics(self) -> dict[str, Any]:
@@ -933,7 +933,7 @@ class Node:
 
     def _may_show_secrets(self, msg: dict[str, Any]) -> bool:
         """True if a LOG_TAIL may show proxy maxima: asked for with `show_secrets`, and signed
-        with the cluster key when the node has one (D35, S27)."""
+        with the cluster key when the node has one."""
         if msg.get("show_secrets") is not True:
             return False
         return self.auth is None or self.auth.verify(msg)

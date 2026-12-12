@@ -1,4 +1,4 @@
-"""``AuctionState.early_reject`` (D35, S24): the gateway refuses a bid that can never succeed
+"""``AuctionState.early_reject``: the gateway refuses a bid that can never succeed
 before it reaches the log, with the code applying it would give, and never refuses one that
 could succeed, even when judged on an older (lagging) copy of the state.
 """

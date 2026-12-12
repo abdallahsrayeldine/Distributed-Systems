@@ -3,7 +3,7 @@ name = "bidraft"
 version = "0.0.1"
 description = "BidRaft: a replicated online auction service on Raft (Group 25, Distributed Systems, University of Helsinki)"
 requires-python = ">=3.10"
-# Nodes use only the standard library on purpose (see docs/SPECS.md).
+# Nodes use only the standard library on purpose.
 dependencies = []
 
 [project.optional-dependencies]
@@ -11,7 +11,7 @@ dev = ["pytest>=7", "pytest-cov", "ruff", "mypy"]
 ui = ["playwright"]
 
 [tool.setuptools.packages.find]
-# Explicit, because automatic discovery fails as soon as a second top-level folder exists (ISSUE-406).
+# Explicit, because automatic discovery fails as soon as a second top-level folder exists.
 include = ["bidraft*"]
 
 [tool.pytest.ini_options]
@@ -22,7 +22,7 @@ markers = [
     "scenario: simulated-network scenarios and invariant checks",
     "multiprocess: real processes on localhost ports",
     "ui: browser tests of the dashboard (Playwright)",
-    "regression: one test per entry in docs/ISSUES.md",
+    "regression: one test per fixed bug, named after its issue number",
 ]
 
 [tool.ruff]
@@ -34,7 +34,7 @@ select = ["E", "F", "W", "I", "B"]
 
 [tool.mypy]
 # No python_version here: current mypy refuses old targets (it refused 3.8). 3.10 compatibility
-# of the syntax is enforced by ruff (target-version py310) and by the 3.10 job in CI. (ISSUE-002)
+# of the syntax is enforced by ruff (target-version py310) and by the 3.10 job in CI.
 warn_unused_ignores = true
 check_untyped_defs = true
 files = ["bidraft"]

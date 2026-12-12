@@ -36,11 +36,11 @@ def build_message(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The argument parser; the edge port is `edge_port`, not the launcher `--port` (ISSUE-403)."""
+    """The argument parser; the edge port is `edge_port`, not the launcher `--port`."""
     p = argparse.ArgumentParser(description="BidRaft launcher control")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=47003)
-    p.add_argument("--key-file", default=None, help="cluster key file (D35): sign the command")
+    p.add_argument("--key-file", default=None, help="cluster key file: sign the command")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     for name in ("spawn", "restart", "stop-edge"):

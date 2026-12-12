@@ -1,4 +1,4 @@
-"""Client sessions (D35, ISSUE-427): exactly-once per `<client>#<seq>` with bounded memory."""
+"""Client sessions: exactly-once per `<client>#<seq>` with bounded memory."""
 from __future__ import annotations
 
 import pytest

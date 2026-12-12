@@ -1,4 +1,4 @@
-"""The checker: verifies the safety invariants from the nodes' logs (plan Section 8).
+"""The checker: verifies the safety invariants from the nodes' logs.
 
 Public names: `check` (pure), `Report`, `Violation`, and the file loaders. Command line:
 `python -m bidraft.checker <data_dir> [--confirmed file.jsonl]`.

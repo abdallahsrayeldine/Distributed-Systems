@@ -1,4 +1,4 @@
-"""Scenarios: membership changes on a real localhost cluster (D35, S28, problem #15).
+"""Scenarios: membership changes on a real localhost cluster (problem #15).
 
 Replace a voter while the cluster runs: remove a follower (it becomes a learner and keeps up by
 pulling), promote a caught-up edge, lose the old leader, and keep writing; the checker passes over
