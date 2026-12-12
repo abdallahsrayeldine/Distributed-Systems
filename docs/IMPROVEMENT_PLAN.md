@@ -89,7 +89,7 @@ Size: S = up to a day, M = a few days, L = a week or more. "Rec." = recommended 
 | S27 | HMAC on node and control messages; admin redaction | #23, #5 | done |
 | S28 | Single-server membership change, after the start-of-term NOOP commits | #15 | done |
 | S28b | Dashboard Kill/Restart/Start defect (ISSUE-432, red test first); quorum tile after a membership change (ISSUE-433) | Dash | done |
-| S29 | Re-measurement on svm (asking before each run), experiments E1-E5 | all | todo |
+| S29 | Re-measurement on svm (asking before each run), experiments E1-E5 | all | tools done (`--sim-rtt-ms`, loadgen `deadline`/`delay`/`heal`/`reads`/`deadline-failover`, `measure.py e1-e5`); svm runs todo |
 | S30 | Report and slides: global design, multi-region, new numbers; DECISIONS for the global design in `docs/` | design rows | todo |
 
 ## 5. Experiments (S29; simulated regions labelled as such)

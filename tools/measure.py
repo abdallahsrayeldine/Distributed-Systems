@@ -8,7 +8,14 @@ JSON line under `results/raw/`, and prints a markdown summary. Prerequisite: the
     python tools/measure.py sweep --levels 1,2,4,8,16,32 --duration 10
     python tools/measure.py fanout --watchers 200 --duration 15
     python tools/measure.py failover --runs 5
+    python tools/measure.py e1 --rtts 0,100,200       # distant bidder (simulated round trip)
+    python tools/measure.py e2 --delay-ms 50          # voters in three simulated regions
+    python tools/measure.py e3 --delay-ms 50          # fresh vs fast reads at a remote edge
+    python tools/measure.py e5 --runs 3               # leader killed just before a deadline
     python tools/measure.py report
+
+E1-E5 are the experiments of docs/IMPROVEMENT_PLAN.md section 5 (S29); regions are simulated with
+injected delay and every saved row says so. E4 is the plain sweep.
 """
 from __future__ import annotations
 
@@ -129,9 +136,105 @@ def print_sweep(rows: list[dict[str, Any]]) -> None:
                                                       lat["p50"], lat["p95"], lat["max"]))
 
 
+def voter_ids(plan: DeployPlan) -> str:
+    """Comma separated voter ids of the deployed cluster."""
+    return ",".join(mb.node_id for mb in plan.members)
+
+
+def restart_killed(plan: DeployPlan, node_id: str) -> None:
+    """Start a node killed by an experiment again and let it rejoin."""
+    victim = next(mb for mb in plan.members if mb.node_id == node_id)
+    ctl(plan, victim.machine.alias, "spawn", victim.node_id)
+    time.sleep(8)
+
+
+def cmd_e1(plan: DeployPlan, args: argparse.Namespace) -> None:
+    """E1: a distant bidder (simulated round trip): bid latency and bids that arrive too late."""
+    rows = []
+    for rtt in [r for r in args.rtts.split(",") if r]:
+        lat = loadgen(plan, "--sim-rtt-ms", rtt, "bids", "--workers", "1", "--duration", "8")
+        probe = loadgen(plan, "--sim-rtt-ms", rtt, "deadline", "--margins", args.margins,
+                        "--per-margin", str(args.per_margin))
+        rows.append({"experiment": "E1", "sim_rtt_ms": float(rtt), "bids": lat,
+                     "deadline": probe})
+        late = ", ".join("%s ms: %s" % (r["margin_ms"], r["late_rate"]) for r in probe["rows"])
+        print("rtt %s ms: bid p50 %.1f ms; late rate by margin: %s"
+              % (rtt, lat["latency_ms"]["p50"], late))
+    save("e1", rows)
+
+
+def cmd_e2(plan: DeployPlan, args: argparse.Namespace) -> None:
+    """E2: voters in one region (no delay) vs three simulated regions (delay between voters):
+    commit latency (sweep) and failover. Delay rules live in memory, so they are applied again
+    after a killed voter restarts; every rule is removed at the end."""
+    voters = voter_ids(plan)
+    rows = []
+    try:
+        for ms in (0, args.delay_ms):
+            if ms:
+                loadgen(plan, "delay", "--nodes", voters, "--ms", str(ms))
+            sweep = loadgen(plan, "sweep", "--levels", args.levels, "--duration",
+                            str(args.duration))
+            fails = []
+            for _ in range(args.runs):
+                r = loadgen(plan, "failover", "--warmup", "3")
+                fails.append(r)
+                restart_killed(plan, r["killed"])
+                if ms:
+                    loadgen(plan, "delay", "--nodes", voters, "--ms", str(ms))
+            rows.append({"experiment": "E2", "voter_delay_ms": ms,
+                         "simulated": "regions simulated with FAULT delay_to between voters",
+                         "sweep": sweep, "failover": fails})
+            outages = [f["outage_ms"] for f in fails if f["outage_ms"] is not None]
+            print("voter delay %d ms (round trip %d ms):" % (ms, 2 * ms))
+            print_sweep(sweep)
+            print("failover outages ms: %s" % outages)
+    finally:
+        loadgen(plan, "heal", "--nodes", voters)
+    save("e2", rows)
+
+
+def cmd_e3(plan: DeployPlan, args: argparse.Namespace) -> None:
+    """E3: fast vs fresh reads at an edge, near and with a simulated distance to the voters."""
+    voters = voter_ids(plan)
+    m = plan.edge_machine(1)
+    ctl(plan, m.alias, "start-edge", "e1", str(plan.edge_port(1)))
+    time.sleep(12)                               # the edge registers and catches up
+    rows = []
+    try:
+        for ms in (0, args.delay_ms):
+            if ms:
+                loadgen(plan, "delay", "--nodes", "e1", "--to", voters, "--ms", str(ms))
+            r = loadgen(plan, "--entry", voters, "reads", "--edge", "e1", "--count",
+                        str(args.count))
+            rows.append({"experiment": "E3", "edge_delay_ms": ms, **r})
+            print("edge delay %d ms: fast p50 %.1f ms (stale %s), fresh p50 %.1f ms (stale %s)"
+                  % (ms, r["fast_ms"]["p50"], r["stale_fast_rate"], r["fresh_ms"]["p50"],
+                     r["stale_fresh"]))
+    finally:
+        loadgen(plan, "heal", "--nodes", "e1")
+        ctl(plan, m.alias, "stop-edge", "e1")
+    save("e3", rows)
+
+
+def cmd_e5(plan: DeployPlan, args: argparse.Namespace) -> None:
+    """E5: the leader is killed just before a deadline; bids sent during the outage still count
+    because the new leader's NOOP extends the auction (V14)."""
+    rows = []
+    for i in range(args.runs):
+        r = loadgen(plan, "deadline-failover", "--lead-ms", str(args.lead_ms))
+        r["experiment"] = "E5"
+        rows.append(r)
+        print("run %d: killed %s, valid %s, bids %s, late %s, failover extension %s"
+              % (i + 1, r["killed"], r["valid"], r["bids_codes"], r["late"],
+                 r["failover_extension"]))
+        restart_killed(plan, r["killed"])
+    save("e5", rows)
+
+
 def cmd_report(_plan: DeployPlan, _args: argparse.Namespace) -> None:
     """Print markdown for everything saved so far."""
-    for name in ("sweep", "fanout", "failover"):
+    for name in ("sweep", "fanout", "failover", "e1", "e2", "e3", "e5"):
         path = RAW / ("%s.jsonl" % name)
         if not path.exists():
             continue
@@ -159,12 +262,27 @@ def main() -> None:
     f.add_argument("--duration", type=float, default=15)
     o = sub.add_parser("failover")
     o.add_argument("--runs", type=int, default=5)
+    e1 = sub.add_parser("e1")
+    e1.add_argument("--rtts", default="0,100,200")
+    e1.add_argument("--margins", default="50,100,200,400")
+    e1.add_argument("--per-margin", type=int, default=10)
+    e2 = sub.add_parser("e2")
+    e2.add_argument("--delay-ms", type=int, default=50)
+    e2.add_argument("--levels", default="1,4,16")
+    e2.add_argument("--duration", type=float, default=8)
+    e2.add_argument("--runs", type=int, default=3)
+    e3 = sub.add_parser("e3")
+    e3.add_argument("--delay-ms", type=int, default=50)
+    e3.add_argument("--count", type=int, default=100)
+    e5 = sub.add_parser("e5")
+    e5.add_argument("--runs", type=int, default=3)
+    e5.add_argument("--lead-ms", type=int, default=400)
     sub.add_parser("report")
     args = p.parse_args()
     VOTERS[0] = args.voters
     plan = DeployPlan(voters=args.voters)
-    {"sweep": cmd_sweep, "fanout": cmd_fanout, "failover": cmd_failover,
-     "report": cmd_report}[args.cmd](plan, args)
+    {"sweep": cmd_sweep, "fanout": cmd_fanout, "failover": cmd_failover, "e1": cmd_e1,
+     "e2": cmd_e2, "e3": cmd_e3, "e5": cmd_e5, "report": cmd_report}[args.cmd](plan, args)
 
 
 if __name__ == "__main__":

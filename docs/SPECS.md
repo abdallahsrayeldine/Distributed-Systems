@@ -114,6 +114,9 @@ Per-node JSON-lines log, fields `ts, node, term, role, event, index`; every inje
 | Throughput | committed bids per second (replies with a log index: accepted + rejected by the state machine) and accepted bids per second; since S24 bids refused by the gateway before the log are counted as `early_rejected`, and `logged_latency_ms` covers only replies with a log index |
 | Fan-out | sender and watchers share one process, so event latency (send to BID event received) needs no clock sync |
 | Failover | outage = kill to first acknowledged probe write started after the kill; also the new leader's own `failover_ms` from METRICS |
+| Simulated regions (S29) | distant user: client `sim_rtt_ms` (half before each request, half after the reply); voters in other regions: FAULT `delay_to` between voters (one-way, so a voter round trip costs 2x); remote edge: `delay_to` on the edge towards the voters (its FETCH and READ_INDEX wait once); every result row carries `simulated` |
+| E1 late bid | one bid `margin` ms before the deadline by the leader's clock (Cristian offset from STATUS `now_ms`, shortest of 5 round trips); late = `AUCTION_CLOSED` (entry time at or after the deadline, CONTRACTS 3.3); one bid per auction (an accepted bid would extend it) |
+| E5 failover before a deadline | auction with no bids, leader killed `lead_ms` (400) before its deadline, bidders start after the kill (write deadline 20 s); a run where the auction was no longer open before the kill is `valid: false` |
 
 
 ## Dashboard (`bidraft/dashboard`)

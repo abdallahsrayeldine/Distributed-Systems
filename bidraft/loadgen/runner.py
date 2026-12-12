@@ -56,11 +56,13 @@ async def run_bids(
     cluster: Cluster, workers: int, duration_s: float, auctions: list[str] | None = None,
     entry: list[str] | None = None, prefix: str = "lg",
     on_sent: Callable[[str, str, int, float], None] | None = None,
+    sim_rtt_ms: float = 0.0,
 ) -> dict[str, Any]:
     """Run `workers` closed-loop bidders for `duration_s` seconds and summarise.
 
     `on_sent(auction_id, user, amount, monotonic_time)` is called just before each bid is sent
-    (the watcher measurement uses it to match events to bids).
+    (the watcher measurement uses it to match events to bids). `sim_rtt_ms` makes every bidder
+    a simulated distant user (S29, E1); the auctions are still created without it.
     """
     ids = auctions or await create_auctions(cluster, max(1, workers), prefix, entry)
     latencies: list[float] = []
@@ -70,8 +72,8 @@ async def run_bids(
     sent_total = 0
     committed = 0                               # replies that carry a log index
     end = time.monotonic() + duration_s
-    clients = [UserClient("%s-u%d" % (prefix, w), cluster, entry, request_timeout_s=5.0)
-               for w in range(workers)]
+    clients = [UserClient("%s-u%d" % (prefix, w), cluster, entry, request_timeout_s=5.0,
+                          sim_rtt_ms=sim_rtt_ms) for w in range(workers)]
 
     async def worker(w: int) -> None:
         nonlocal sent_total, committed, early
@@ -107,14 +109,16 @@ async def run_bids(
             "duration_s": round(elapsed, 2), "sent": sent_total,
             "committed_per_s": round(committed / elapsed, 1),
             "accepted_per_s": round(accepted / elapsed, 1), "codes": dict(codes),
-            "early_rejected": early, "latency_ms": summarize(latencies),
+            "early_rejected": early, "sim_rtt_ms": sim_rtt_ms,
+            "latency_ms": summarize(latencies),
             "logged_latency_ms": summarize(logged)}
 
 
 async def sweep(cluster: Cluster, levels: list[int], duration_s: float,
-                entry: list[str] | None = None) -> list[dict[str, Any]]:
+                entry: list[str] | None = None, sim_rtt_ms: float = 0.0) -> list[dict[str, Any]]:
     """Run `run_bids` once per concurrency level (fresh auctions each time)."""
     out = []
     for n in levels:
-        out.append(await run_bids(cluster, n, duration_s, entry=entry, prefix="sw%d" % n))
+        out.append(await run_bids(cluster, n, duration_s, entry=entry, prefix="sw%d" % n,
+                                  sim_rtt_ms=sim_rtt_ms))
     return out

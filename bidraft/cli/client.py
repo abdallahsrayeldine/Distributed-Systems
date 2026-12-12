@@ -31,8 +31,13 @@ class UserClient:
     """Talks to a cluster described by a `Cluster`, starting from `entry_nodes`."""
 
     def __init__(self, user_id: str, cluster: Cluster, entry_nodes: list[str] | None = None,
-                 *, request_timeout_s: float = 3.0) -> None:
-        """`entry_nodes` are tried first, in order (default: all nodes in file order)."""
+                 *, request_timeout_s: float = 3.0, sim_rtt_ms: float = 0.0) -> None:
+        """`entry_nodes` are tried first, in order (default: all nodes in file order).
+
+        `sim_rtt_ms` simulates a distant user (S29, experiment E1; labelled as simulated): every
+        request waits half of it before it is sent and half after the reply arrives, outside the
+        request timeout. Feed events (`watch`) are not delayed.
+        """
         self.user_id = user_id
         self.cluster = cluster
         self.entry_nodes = entry_nodes or cluster.node_ids()
@@ -43,6 +48,17 @@ class UserClient:
         self._waiting: set[int] = set()   # our sequence numbers still without a final answer
         self.last_node: str | None = None
         self._client = PeerClient(cluster.resolve, user_id, auth=cluster.authenticator())
+        self.sim_rtt_ms = max(0.0, float(sim_rtt_ms))
+
+    async def _request(self, target: str, msg: dict[str, Any], timeout: float) -> dict[str, Any]:
+        """One request, with the simulated round trip around it (if any)."""
+        half = self.sim_rtt_ms / 2000
+        if half:
+            await asyncio.sleep(half)
+        reply = await self._client.request(target, msg, timeout)
+        if half:
+            await asyncio.sleep(half)
+        return reply
 
     def new_req_id(self) -> str:
         """The next session request id of this client (unique across processes)."""
@@ -83,7 +99,7 @@ class UserClient:
             if self.cluster.resolve(target) is None:
                 continue
             try:
-                reply = await self._client.request(
+                reply = await self._request(
                     target, dict(msg), min(self._timeout, max(0.1, end - time.monotonic())))
             except (ConnectionRefusedError, RequestNotSent) as exc:
                 last_error = "%s: %s" % (target, type(exc).__name__)   # never reached the node
@@ -125,7 +141,7 @@ class UserClient:
             msg = {"type": type_, "from": self.user_id,
                    "req_id": "%s-r%d" % (self.session, next(self._read_ids)), **fields}
             try:
-                return await self._client.request(target, msg, self._timeout)
+                return await self._request(target, msg, self._timeout)
             except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:
                 last = exc
         raise ConnectionError("no node answered %s: %r" % (type_, last))
@@ -144,7 +160,7 @@ class UserClient:
             msg = {"type": type_, "from": self.user_id, "node_id": node_id,
                    "req_id": "%s-m%d" % (self.session, next(self._read_ids))}
             try:
-                reply = await self._client.request(target, msg, timeout_s)
+                reply = await self._request(target, msg, timeout_s)
             except (asyncio.TimeoutError, ConnectionError, ValueError) as exc:
                 last = exc
                 continue
