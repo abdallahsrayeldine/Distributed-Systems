@@ -1,5 +1,5 @@
 """A real node registers its zone with the name server and reports its load in heartbeats, so
-the SRV records clients see carry the zone priority and a load-based weight (D35, S25)."""
+the SRV records clients see carry the zone priority and a load-based weight."""
 from __future__ import annotations
 
 import asyncio

@@ -2,10 +2,10 @@
 
 Role: used by the CLI, the load generator and the dashboard backend. A write is retried with the
 **same request id** until it is answered or the deadline passes, so a resend after a timeout or a
-crash never counts twice (plan Section 5.2, state-machine idempotency V09). `NOT_LEADER` replies
+crash never counts twice (state-machine idempotency). `NOT_LEADER` replies
 are followed to the named leader; unreachable nodes are skipped.
 
-Request ids are session ids `<user>.<random>#<seq>` (D35, ISSUE-427): the random part is chosen
+Request ids are session ids `<user>.<random>#<seq>`: the random part is chosen
 once per client, so two processes of one user never share an id. Each write carries `acked`, the
 lowest sequence number this client still waits for, so the replicated state can drop answers the
 client already has. A write that may have reached the log without an answer ends with `UNKNOWN`
@@ -34,7 +34,7 @@ class UserClient:
                  *, request_timeout_s: float = 3.0, sim_rtt_ms: float = 0.0) -> None:
         """`entry_nodes` are tried first, in order (default: all nodes in file order).
 
-        `sim_rtt_ms` simulates a distant user (S29, experiment E1; labelled as simulated): every
+        `sim_rtt_ms` simulates a distant user (experiment E1, labelled as simulated): every
         request waits half of it before it is sent and half after the reply arrives, outside the
         request timeout. Feed events (`watch`) are not delayed.
         """
@@ -148,7 +148,7 @@ class UserClient:
 
     async def membership(self, type_: str, node_id: str,
                          timeout_s: float = 10.0) -> dict[str, Any]:
-        """Send ADD_VOTER or REMOVE_VOTER (D35, S28): try the entry nodes and follow the
+        """Send ADD_VOTER or REMOVE_VOTER: try the entry nodes and follow the
         `leader` named in a NOT_LEADER answer. Returns the leader's answer."""
         queue, seen = list(self.entry_nodes), set()
         last: dict[str, Any] | Exception | None = None
@@ -179,7 +179,7 @@ class UserClient:
         """Yield EVENT messages for an auction (or `*`) from one node, ordered, no duplicates.
 
         Events are ordered and de-duplicated by (log index, seq): one log entry may yield several
-        events (a bid and its EXTENDED), numbered by `seq` (plan Section 5.2). Reconnects to the
+        events (a bid and its EXTENDED), numbered by `seq`. Reconnects to the
         same node after a drop and resumes from the last entry seen.
         """
         last = (since, -1)            # (log index, seq) of the last event yielded

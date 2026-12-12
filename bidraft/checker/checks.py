@@ -1,7 +1,7 @@
-"""Invariant checks over the committed logs of all nodes (plan Section 8: the checker script).
+"""Invariant checks over the committed logs of all nodes.
 
 Role: after a run (or a scenario in the simulator) compare what every node committed and
-verify the six safety invariants of the brief / SPECS.md. Pure functions; no I/O (loading from
+verify the safety invariants. Pure functions; no I/O (loading from
 files is in `loader.py`).
 
 Inputs per node: its log entries and its commit index. The "canonical" log is the committed
@@ -19,7 +19,7 @@ rather than trusted.
      a minority commit would diverge from the majority log or drop a confirmed bid; the
      simulator scenarios additionally assert the commit index of isolated nodes)
   7  deadlines never move backwards, and after a new leader's NOOP no open auction ends within
-     the anti-sniping window (failover extension, D35/S22)                (replay)
+     the anti-sniping window (failover extension)                (replay)
 """
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence

@@ -1,4 +1,4 @@
-"""The replicated log entry shared by Raft and the state machine (docs/CONTRACTS.md section 1).
+"""The replicated log entry shared by Raft and the state machine.
 
 Flow: the Raft leader builds a ``LogEntry`` (assigning ``index``, ``term`` and ``ts``) in
 ``propose``, replicates it as a dict inside APPEND_ENTRIES, stores it as one JSON line in
@@ -16,7 +16,7 @@ from typing import Any
 class LogEntry:
     """One entry of the replicated log.
 
-    Fields are exactly those of CONTRACTS.md section 1:
+    Fields:
 
     * ``index``: 1-based position, assigned by the leader.
     * ``term``: leader term in which the entry was appended.

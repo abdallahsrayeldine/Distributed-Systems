@@ -111,7 +111,7 @@ def test_watch_orders_and_deduplicates_by_index_and_seq():
         assert node.requests[0]["auction_id"] == "a1" and node.requests[0]["since"] == 0
 
 
-# ---------------------------------------------------------------- sessions (D35, ISSUE-427)
+# ---------------------------------------------------------------- sessions
 
 def _run_writes(node, writes, **client_kw):
     async def go():

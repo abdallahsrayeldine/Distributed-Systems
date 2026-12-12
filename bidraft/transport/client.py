@@ -93,7 +93,7 @@ class PeerClient:
 
         `resolve(node_id)` returns `(host, port)` or None when the destination is unknown
         (it is asked again on every connection attempt, so addresses may change).
-        `auth` (D35, S27): every message sent is signed and every message received must carry
+        `auth`: every message sent is signed and every message received must carry
         a valid MAC, else it is dropped.
         """
         if queue_size < 1:

@@ -1,6 +1,6 @@
 """Tests of the wire framing: encode/decode round trip, size limit, malformed input.
 
-Module role: guards the line format shared by server and client (SPECS: newline-delimited JSON).
+Module role: guards the line format shared by server and client (newline-delimited JSON).
 """
 import json
 

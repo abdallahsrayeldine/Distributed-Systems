@@ -1,4 +1,4 @@
-"""Scenarios: the S29 experiment tools on a localhost cluster (regions simulated with delay)."""
+"""Scenarios: the experiment tools on a localhost cluster (regions simulated with delay)."""
 from __future__ import annotations
 
 import asyncio

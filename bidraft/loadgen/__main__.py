@@ -1,10 +1,10 @@
 """Command line: `python -m bidraft.loadgen --cluster cluster.json <command>`.
 
-Commands: bids, sweep, watch, failover (docs/RESULTS.md) and the S29 experiments deadline (E1),
+Commands: bids, sweep, watch, failover and the experiments deadline (E1),
 delay and heal (E2/E3 set-up), reads (E3), deadline-failover (E5). `--sim-rtt-ms` makes the
 clients simulated distant users; every experiment result is labelled as simulated.
 
-Role: the entry point for the measurements of docs/RESULTS.md. Every sub-command prints one JSON
+Role: the entry point for the measurements. Every sub-command prints one JSON
 document (the same dicts the library returns) and, with `--out FILE`, appends it as a line to FILE.
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", type=Path, help="append the result as one JSON line to this file")
     p.add_argument("--sim-rtt-ms", type=float, default=0.0,
                    help="simulated round trip added to every client request (bids, sweep, "
-                        "deadline): a distant user, S29")
+                        "deadline): a distant user")
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bids", help="closed-loop bid load")
     b.add_argument("--workers", type=int, default=8)
@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="comma separated node ids to watch through (required without --srv; "
                         "with --srv it restricts the candidates)")
     w.add_argument("--srv", action="store_true",
-                   help="place watchers with the name server's SRV records (D35) instead of "
+                   help="place watchers with the name server's SRV records instead of "
                         "round robin")
     w.add_argument("--zone", help="the watchers' zone for --srv")
     w.add_argument("--seed", type=int, default=0, help="seed of the SRV choice")

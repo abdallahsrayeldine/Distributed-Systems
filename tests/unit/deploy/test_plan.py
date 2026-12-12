@@ -135,7 +135,7 @@ def test_three_voters_remain_the_default_and_other_counts_are_refused() -> None:
         DeployPlan(voters=8)
 
 
-# ------------------------------------------------------------------ zones (D35, S25)
+# ------------------------------------------------------------------ zones
 def test_every_node_config_names_its_machine_as_zone() -> None:
     plan = DeployPlan(voters=5)
     for mb in plan.members:
@@ -209,7 +209,7 @@ def test_cluster_file_key_paths_are_relative_to_the_file(tmp_path: Path) -> None
 
 
 class FakeRunner:
-    """Answers LIST like a launcher from before S27: only unsigned calls get a reply."""
+    """Answers LIST like a launcher started without a key: only unsigned calls get a reply."""
 
     def __init__(self) -> None:
         """No commands yet."""

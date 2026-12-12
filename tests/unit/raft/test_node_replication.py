@@ -2,7 +2,7 @@
 
 Follower side: consistency check, ``conflict_index``, truncation only on real conflicts, commit
 never moving backwards. Leader side: commit only current-term entries (5.4.2), monotone ``ts``
-(D25), learners excluded from the quorum.
+, learners excluded from the quorum.
 """
 import pytest
 
@@ -300,7 +300,7 @@ def test_on_role_change_fires_with_new_role_and_term():
 
 
 def test_propose_many_writes_one_batch_with_one_storage_append():
-    """Group commit (D35, S24): one durable write and one APPEND_ENTRIES per peer for the batch."""
+    """Group commit: one durable write and one APPEND_ENTRIES per peer for the batch."""
     storage = MemoryStorage()
     calls: list[int] = []
     real_append = storage.append

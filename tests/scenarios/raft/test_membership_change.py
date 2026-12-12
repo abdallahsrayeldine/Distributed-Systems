@@ -1,4 +1,4 @@
-"""Scenarios: single-server membership changes on the simulator (D35, S28, Raft thesis 4.1).
+"""Scenarios: single-server membership changes on the simulator (Raft thesis 4.1).
 
 Covers promoting a learner and removing a voter while the cluster runs, an election that needs a
 just-added voter which has not stored its CONFIG yet, the published counterexample to

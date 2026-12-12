@@ -84,7 +84,7 @@ def test_config_validation() -> None:
     assert not AutoscaleConfig.from_dict({}).enabled
 
 
-# ------------------------------------------------- edge loads when edges pull (D35, S26)
+# ------------------------------------------------- edge loads when edges pull
 def test_an_edge_with_unknown_load_is_never_taken_for_idle(monkeypatch) -> None:
     import types
 
@@ -111,7 +111,7 @@ def test_an_edge_with_unknown_load_is_never_taken_for_idle(monkeypatch) -> None:
 def test_new_edge_ids_skip_voter_ids_and_promoted_edges() -> None:
     scaler = Autoscaler(CFG)
     assert scaler.next_edge_id(["n1", "n2", "n3"]) == "e1"           # voter numbers are not edges
-    assert scaler.next_edge_id(["n1", "n2", "e1", "n3", "e2"]) == "e3"   # e1 promoted (S28)
+    assert scaler.next_edge_id(["n1", "n2", "e1", "n3", "e2"]) == "e3"   # e1 promoted
 
 
 def _leader_with_members(voters: list[str], learners: list[str]) -> Any:
@@ -132,7 +132,7 @@ def _leader_with_members(voters: list[str], learners: list[str]) -> Any:
 
 
 def test_the_autoscaler_never_counts_a_removed_voter_as_an_edge() -> None:
-    # n3 was removed by a membership change (S28): it is a learner but not an edge the
+    # n3 was removed by a membership change: it is a learner but not an edge the
     # autoscaler may stop; e1 was promoted and is a voter now
     n = _leader_with_members(["e1", "n1", "n2"], ["e2", "n3"])
     seen: list[dict[str, float]] = []

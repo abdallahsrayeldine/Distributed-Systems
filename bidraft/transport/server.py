@@ -119,7 +119,7 @@ class MessageServer:
         With `concurrent_async=True`, at most `max_inflight_per_conn` handlers of one connection
         run at once; the read loop then stops reading, so TCP back-pressure slows a flooding
         client instead of memory growing without bound.
-        `auth` (D35, S27): node and control messages (`auth.AUTH_TYPES`) need a valid MAC, a
+        `auth`: node and control messages (`auth.AUTH_TYPES`) need a valid MAC, a
         request without one is refused before the fault layer and the handler, and every reply
         is signed.
         """
@@ -293,7 +293,7 @@ class MessageServer:
                 self._emit("handler_error", error=repr(exc), msg_type=msg["type"])
 
         def close_unstarted(t: asyncio.Task[None]) -> None:
-            """A task cancelled before it ran never awaited the handler (ISSUE-431)."""
+            """A task cancelled before it ran never awaited the handler."""
             if t.cancelled() and inspect.iscoroutine(awaitable) \
                     and inspect.getcoroutinestate(awaitable) == inspect.CORO_CREATED:
                 awaitable.close()

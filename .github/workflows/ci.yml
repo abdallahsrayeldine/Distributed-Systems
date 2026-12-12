@@ -2,7 +2,7 @@ name: CI
 
 # Guardrails: every push and pull request runs lint, types, unit + regression tests
 # on the oldest and newest Python we care about, simulated-network scenarios, a
-# multi-process smoke test and the repository hygiene checks. See docs/SPECS.md.
+# multi-process smoke test and the repository hygiene checks.
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.10 = svm-11 (docs/DECISIONS.md D20).
+        # 3.10 = the Python of the course machines.
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -48,9 +48,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev]"
       - name: Localhost cluster smoke test (start, bid, kill leader, run checker)
-        # Exit code 5 = "no tests collected". Tolerated only until the first multiprocess
-        # tests land in S3 (ISSUE-003); tests/regression/test_issue_003 keeps this honest.
-        run: python -m pytest -m multiprocess || [ $? -eq 5 ]
+        run: python -m pytest -m multiprocess
 
   dashboard-ui:
     runs-on: ubuntu-22.04
@@ -63,8 +61,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev,ui]"
       - run: python -m playwright install --with-deps chromium
-      # Same exit-code-5 tolerance as the multiprocess job, until S10 adds UI tests (ISSUE-003).
-      - run: python -m pytest -m ui || [ $? -eq 5 ]
+      - run: python -m pytest -m ui
       - uses: actions/upload-artifact@v4
         if: always()
         with:

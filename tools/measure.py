@@ -1,4 +1,4 @@
-"""Run the measurements of docs/RESULTS.md on the svm machines and keep the raw numbers.
+"""Run the measurements on the svm machines and keep the raw numbers.
 
 Role: orchestrates `bidraft.loadgen` (which runs on svm-11, next to the cluster, so tunnel and
 jump-host latency are not part of the numbers) through ssh keys only, saves every result as one
@@ -14,7 +14,7 @@ JSON line under `results/raw/`, and prints a markdown summary. Prerequisite: the
     python tools/measure.py e5 --runs 3               # leader killed just before a deadline
     python tools/measure.py report
 
-E1-E5 are the experiments of docs/IMPROVEMENT_PLAN.md section 5 (S29); regions are simulated with
+Regions are simulated with
 injected delay and every saved row says so. E4 is the plain sweep.
 """
 from __future__ import annotations
@@ -76,7 +76,7 @@ def save(name: str, result: Any) -> None:
 
 
 def ctl(plan: DeployPlan, machine_alias: str, *args: str) -> str:
-    """Launcher control on one machine, signed when the cluster has a key (ISSUE-434)."""
+    """Launcher control on one machine, signed when the cluster has a key."""
     key = "--key-file %s " % KEY_FILE if plan.keyed else ""
     return remote(machine_alias, "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s%s"
                   % (plan.python, LAUNCHER_PORT, key, " ".join(args)))
@@ -230,7 +230,7 @@ def cmd_e3(plan: DeployPlan, args: argparse.Namespace) -> None:
 
 def cmd_e5(plan: DeployPlan, args: argparse.Namespace) -> None:
     """E5: the leader is killed just before a deadline; bids sent during the outage still count
-    because the new leader's NOOP extends the auction (V14)."""
+    because the new leader's NOOP extends the auction."""
     rows = []
     for i in range(args.runs):
         r = loadgen(plan, "deadline-failover", "--lead-ms", str(args.lead_ms))

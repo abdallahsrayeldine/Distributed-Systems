@@ -1,4 +1,4 @@
-"""Scenarios: partitions, check-quorum (D16), pre-vote (D26) and overwritten conflicting entries.
+"""Scenarios: partitions, check-quorum, pre-vote and overwritten conflicting entries.
 
 Plan Section 2 / Figure 2: the side of a partition without a majority must stop accepting work
 (its leader steps down), the majority side elects a leader and keeps committing, and after the

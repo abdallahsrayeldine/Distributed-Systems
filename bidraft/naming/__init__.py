@@ -1,4 +1,4 @@
-"""Name server (plan Section 4): SRV-style records, heartbeats, and bootstrap discovery.
+"""Name server: SRV-style records, heartbeats, and bootstrap discovery.
 
 Public names: `Registry` (pure logic), `NameServer` (asyncio server), `NameClient` (used by
 nodes and users). The name server only stores addresses; Raft elects the leader.

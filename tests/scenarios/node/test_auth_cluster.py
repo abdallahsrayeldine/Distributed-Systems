@@ -1,4 +1,4 @@
-"""Scenarios: a localhost cluster with a cluster key (D35, S27, problems #23 and #5).
+"""Scenarios: a localhost cluster with a cluster key (problems #23 and #5).
 
 Nodes sign every message to each other; Raft, FETCH and FAULT need the key while user requests
 stay open; a node with another key cannot take part; the log tail hides proxy maxima unless a
@@ -182,7 +182,7 @@ def test_a_client_with_the_key_accepts_every_kind_of_reply(tmp_path: Path) -> No
                 assert (await ops.read("QUERY", node=node, what="auctions"))["ok"]
             assert ops._client.stats["recv_unauthenticated"] == 0
             assert all(n.server.stats["unauthenticated"] == 0 for n in c.nodes.values())
-            # membership changes (S28) are operator messages: unsigned ones are refused, the
+            # membership changes are operator messages: unsigned ones are refused, the
             # leader's catch-up STATUS to the edge is signed, and a keyed request goes through
             r = await c.client("mallory").membership("ADD_VOTER", "e1")
             assert not r["ok"] and r["code"] == "UNAUTHENTICATED", r

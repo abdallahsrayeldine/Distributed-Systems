@@ -2,7 +2,7 @@
 
 Role: decides, for every message a node sends or receives, whether it is dropped or delayed.
 Rules are changed at runtime by `FAULT` messages (`handle`) or directly from Python
-(`apply_rule`), live in memory only (a restarted node is healed, contract section 5), and
+(`apply_rule`), live in memory only (a restarted node is healed), and
 every injection is logged and counted.
 
 Where it sits in the flow: `PeerClient.send` calls `on_send(dst, msg)` before queueing and

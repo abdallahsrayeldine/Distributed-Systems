@@ -25,10 +25,10 @@ hygiene:
 	$(PY) -m pytest tests/hygiene
 
 scenarios:
-	$(PY) -m pytest -m scenario || [ $$? -eq 5 ]  # 5 = no tests collected yet (ISSUE-003)
+	$(PY) -m pytest -m scenario
 
 ci: lint types test
-	$(PY) -m pytest -m multiprocess || [ $$? -eq 5 ]  # 5 = no tests collected yet (ISSUE-003)
+	$(PY) -m pytest -m multiprocess
 
 # Install the pre-push hook (runs `make fast` before every push).
 hooks:

@@ -1,8 +1,6 @@
-"""Catalogue of every wire message (plan Section 7 plus the additions V04, V08, V11).
+"""Catalogue of every wire message.
 
 Role: single source of truth for message types, required fields and one example per type.
-`docs/PROTOCOL.md` is generated from this module by `tools/gen_protocol.py`, and a hygiene
-test fails when the two differ, so documentation cannot drift from the code.
 
 Where it sits in the flow: transport carries plain dicts; gateway, naming, launcher, faults and
 the dashboard build messages with `make()` and check incoming ones with `validate()`.
@@ -13,12 +11,12 @@ replies add `reply_to` (the request's `req_id`). Raft messages also carry `term`
 from dataclasses import dataclass
 from typing import Any
 
-# The message families, used to group the generated documentation.
+# The message families.
 RAFT = "Raft (between voters, and from the leader to edge nodes)"
-NAMING = "Name server (plan Section 4)"
+NAMING = "Name server"
 CLIENT = "Users and gateways"
 OPS = "Operations, testing and the dashboard"
-LAUNCHER = "Per-machine launcher (decision D06, deviation V04)"
+LAUNCHER = "Per-machine launcher"
 
 
 @dataclass(frozen=True)
@@ -32,7 +30,6 @@ class MessageSpec:
     purpose: str
     required: tuple[str, ...]
     example: dict[str, Any]
-    added: str = ""  # deviation id when the type is not in plan Section 7
 
 
 def _ex(type_: str, frm: str, req: str, **fields: Any) -> dict[str, Any]:
@@ -48,8 +45,8 @@ _ENTRY = {
 SPECS: list[MessageSpec] = [
     MessageSpec(
         "REQUEST_VOTE", RAFT, "candidate", "voter",
-        "Ask for a vote (or a pre-vote, D26). `clock_ms` is the candidate's clock: a voter refuses "
-        "a candidate more than `max_clock_skew_ms` away from its own clock (D35).",
+        "Ask for a vote (or a pre-vote). `clock_ms` is the candidate's clock: a voter refuses "
+        "a candidate more than `max_clock_skew_ms` away from its own clock.",
         ("term", "candidate_id", "last_log_index", "last_log_term", "prevote"),
         _ex("REQUEST_VOTE", "n2", "n2-31", term=3, candidate_id="n2", last_log_index=7,
             last_log_term=2, prevote=False, clock_ms=1764684000090)),
@@ -67,7 +64,7 @@ SPECS: list[MessageSpec] = [
     MessageSpec(
         "APPEND_REPLY", RAFT, "voter or edge node", "leader",
         "Answer to APPEND_ENTRIES; carries the node's load for the autoscaler and its clock "
-        "(`clock_ms`), from which the leader estimates the clock offset (D35).",
+        "(`clock_ms`), from which the leader estimates the clock offset.",
         ("term", "success", "match_index", "conflict_index", "load", "echo_ms"),
         _ex("APPEND_REPLY", "n2", "n2-33", reply_to="n1-40", term=3, success=True,
             match_index=7, conflict_index=0, load=12, echo_ms=1764684000100,
@@ -75,21 +72,21 @@ SPECS: list[MessageSpec] = [
     MessageSpec(
         "REGISTER", NAMING, "node", "name server",
         "Register a node (SRV-style record) with the name server; optional `zone` is the node's "
-        "failure domain (D35).",
+        "failure domain.",
         ("node_id", "role", "host", "port"),
         _ex("REGISTER", "n1", "n1-1", node_id="n1", role="voter", host="128.214.11.91",
             port=47001, ttl_s=30, zone="svm-11")),
     MessageSpec(
         "HEARTBEAT", NAMING, "node", "name server",
         "Keep the record alive; three missed heartbeats remove it. Optional `load` (watchers plus "
-        "writes in flight) lowers the node's SRV weight (D35).",
+        "writes in flight) lowers the node's SRV weight.",
         ("node_id",),
         _ex("HEARTBEAT", "n1", "n1-2", node_id="n1", load=12)),
     MessageSpec(
         "LOOKUP", NAMING, "node or user", "name server",
         "Look up addresses (SRV-style query); the reply lists records with priority, weight, "
         "port, ttl and zone. With the caller's `zone`, nodes there get priority 0 and the "
-        "others 1 (D35).",
+        "others 1.",
         (),
         _ex("LOOKUP", "alice", "alice-1", role="voter", zone="svm-11-2")),
     MessageSpec(
@@ -100,7 +97,7 @@ SPECS: list[MessageSpec] = [
             start_price=10, duration_ms=120000, increment=1)),
     MessageSpec(
         "DEPOSIT", CLIENT, "user", "gateway or edge node",
-        "Add credits to a balance. Like every write it may carry `acked` (client sessions, D35).",
+        "Add credits to a balance. Like every write it may carry `acked` (client sessions).",
         ("user", "amount"),
         _ex("DEPOSIT", "alice", "alice.9f2c6a1be0d47e35#2", user="alice", amount=100,
             acked=2)),
@@ -108,7 +105,7 @@ SPECS: list[MessageSpec] = [
         "PLACE_BID", CLIENT, "user", "gateway or edge node",
         "Bid a fixed `amount` or give a `max` for automatic bidding (exactly one of the two). "
         "A write's `req_id` is `<client>#<seq>` and its optional `acked` is the lowest sequence "
-        "number the client still waits for (D35).",
+        "number the client still waits for.",
         ("auction_id", "user"),
         _ex("PLACE_BID", "alice", "alice.9f2c6a1be0d47e35#3", auction_id="a1", user="alice",
             max=40, acked=3)),
@@ -132,26 +129,24 @@ SPECS: list[MessageSpec] = [
         "Read committed state from the node's local copy: `what` is auctions, auction or balance. "
         "Default: fast, from what the node has applied (`applied` says how far). With "
         "`fresh: true` the node first gets a read index confirmed by the leader and waits until "
-        "it has applied that far (ReadIndex, D35).",
+        "it has applied that far (ReadIndex).",
         ("what",),
-        _ex("QUERY", "alice", "alice-4", what="auction", auction_id="a1", fresh=True),
-        added="V11"),
+        _ex("QUERY", "alice", "alice-4", what="auction", auction_id="a1", fresh=True)),
     MessageSpec(
         "READ_INDEX", CLIENT, "follower or edge node", "leader",
         "Ask the leader for a read index: it notes its commit index, confirms with one heartbeat "
-        "round that it is still the leader, and answers `RESULT` with `data.read_index` (D35).",
+        "round that it is still the leader, and answers `RESULT` with `data.read_index`.",
         (),
-        _ex("READ_INDEX", "n2", "n2-ri-1"), added="D35"),
+        _ex("READ_INDEX", "n2", "n2-ri-1")),
     MessageSpec(
         "FETCH", CLIENT, "edge node", "any voter",
-        "Edges pull (D35): ask a voter for committed entries after `prev_index`; the voter holds "
+        "Edges pull: ask a voter for committed entries after `prev_index`; the voter holds "
         "the request up to `wait_ms` when there is nothing new and answers `RESULT` with "
         "`data.entries`, `commit`, `term` and `leader`, or `FETCH_CONFLICT` when it holds "
         "`prev_index` committed with another term than `prev_term`. `load` is the edge's load "
         "(autoscaler).",
         ("prev_index", "prev_term"),
-        _ex("FETCH", "e1", "e1-f-7", prev_index=41, prev_term=3, max=64, wait_ms=500, load=12),
-        added="D35"),
+        _ex("FETCH", "e1", "e1-f-7", prev_index=41, prev_term=3, max=64, wait_ms=500, load=12)),
     MessageSpec(
         "SUBSCRIBE", CLIENT, "watcher", "any node",
         "Watch one auction (or `*` for all). `since` replays committed events after that "
@@ -192,43 +187,43 @@ SPECS: list[MessageSpec] = [
         "change at a time, only after the NOOP of the leader's term is committed. The answer "
         "waits for the commit. Signed with the cluster key on a keyed cluster.",
         ("node_id",),
-        _ex("ADD_VOTER", "ops", "ops-m1", node_id="e1"), added="D35"),
+        _ex("ADD_VOTER", "ops", "ops-m1", node_id="e1")),
     MessageSpec(
         "REMOVE_VOTER", OPS, "operator (CLI)", "leader",
         "Make a voter a learner (it keeps running and pulling); never the leader itself. Same "
         "rules as ADD_VOTER.",
         ("node_id",),
-        _ex("REMOVE_VOTER", "ops", "ops-m2", node_id="n3"), added="D35"),
+        _ex("REMOVE_VOTER", "ops", "ops-m2", node_id="n3")),
     MessageSpec(
         "LOG_TAIL", OPS, "dashboard", "any node",
         "The last `n` committed log entries. The maximum of a MAX_BID shows as \"hidden\" "
-        "unless `show_secrets` is true (and, on a cluster with a key, the request is signed; "
-        "D35). The reply says `redacted`.",
+        "unless `show_secrets` is true (and, on a cluster with a key, the request is signed). "
+        "The reply says `redacted`.",
         (),
-        _ex("LOG_TAIL", "dashboard", "dash-3", n=20), added="V08"),
+        _ex("LOG_TAIL", "dashboard", "dash-3", n=20)),
     MessageSpec(
         "METRICS", OPS, "dashboard", "any node",
         "Latency p50/p95, committed bids per second, last failover time.",
         (),
-        _ex("METRICS", "dashboard", "dash-4"), added="V08"),
+        _ex("METRICS", "dashboard", "dash-4")),
     MessageSpec(
         "SPAWN", LAUNCHER, "dashboard or leader", "launcher", "Start a node process.",
         ("node_id",),
-        _ex("SPAWN", "dashboard", "dash-5", node_id="n1"), added="V04"),
+        _ex("SPAWN", "dashboard", "dash-5", node_id="n1")),
     MessageSpec(
         "KILL", LAUNCHER, "dashboard", "launcher",
-        "Kill a node process (found by pidfile, never by name; ISSUE-006). With `hard` true it "
+        "Kill a node process (found by pidfile, never by name). With `hard` true it "
         "is killed at once (SIGKILL, like a crash); otherwise it gets SIGTERM and a short grace.",
         ("node_id",),
-        _ex("KILL", "dashboard", "dash-6", node_id="n1", hard=True), added="V04"),
+        _ex("KILL", "dashboard", "dash-6", node_id="n1", hard=True)),
     MessageSpec(
         "RESTART", LAUNCHER, "dashboard", "launcher", "Kill and start a node process again.",
         ("node_id",),
-        _ex("RESTART", "dashboard", "dash-7", node_id="n1"), added="V04"),
+        _ex("RESTART", "dashboard", "dash-7", node_id="n1")),
     MessageSpec(
         "LIST", LAUNCHER, "dashboard", "launcher", "List the node processes this launcher manages.",
         (),
-        _ex("LIST", "dashboard", "dash-8"), added="V04"),
+        _ex("LIST", "dashboard", "dash-8")),
 ]
 
 BY_TYPE: dict[str, MessageSpec] = {s.type: s for s in SPECS}

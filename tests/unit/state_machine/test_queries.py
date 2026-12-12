@@ -1,5 +1,5 @@
 """Query helpers the leader and gateway use: ``auctions_due``, ``pending_settlements``,
-``get_auction``, ``list_auctions``, ``balance`` (CONTRACTS.md section 3), plus a full lifecycle."""
+``get_auction``, ``list_auctions``, ``balance``, plus a full lifecycle."""
 from __future__ import annotations
 
 import pytest

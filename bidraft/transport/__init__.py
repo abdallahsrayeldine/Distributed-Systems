@@ -1,4 +1,4 @@
-"""Transport package: newline-delimited JSON over TCP (plan Section 5.5, slice S1).
+"""Transport package: newline-delimited JSON over TCP.
 
 Role: carries plain message dicts between nodes, clients and the dashboard backend, and
 provides the hook points where the fault layer can drop or delay messages.

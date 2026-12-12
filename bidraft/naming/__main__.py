@@ -1,6 +1,6 @@
 """Command line entry: `python -m bidraft.naming --port 47002`.
 
-Role: starts the single name-server process (plan Section 3: one extra process, high port).
+Role: starts the single name-server process (one extra process, high port).
 """
 import argparse
 import asyncio
@@ -17,7 +17,7 @@ def main() -> None:
     parser.add_argument("--heartbeat-interval", type=float, default=5.0,
                         help="seconds between node heartbeats; three missed removes a node")
     parser.add_argument("--key-file", default=None,
-                        help="cluster key file: REGISTER and HEARTBEAT must be signed (D35)")
+                        help="cluster key file: REGISTER and HEARTBEAT must be signed")
     args = parser.parse_args()
     try:
         asyncio.run(run_forever(args.host, args.port, args.heartbeat_interval,

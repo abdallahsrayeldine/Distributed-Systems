@@ -3,7 +3,7 @@
 Role: developer tooling, run once with `python tools/install_hooks.py` (or `make hooks`).
 It writes `.git/hooks/pre-push`, which runs pytest through the repo's own virtualenv
 (falling back to python3/python) so a red build is caught before it reaches GitHub.
-It deliberately does not call `make`: Git for Windows has no make (ISSUE-004).
+It deliberately does not call `make`: Git for Windows has no make.
 Nothing here is imported by the nodes.
 """
 import stat

@@ -73,7 +73,7 @@ def test_reads(capsys):
 
 
 def test_req_id_option_resends_with_that_id_and_unknown_tells_how(capsys):
-    """D35: an UNKNOWN write names its id, and --req-id resends exactly that id."""
+    """an UNKNOWN write names its id, and --req-id resends exactly that id."""
     async def silent(msg, reply):
         if msg["req_id"] == "alice.0000000000000000#1":
             await reply(result(index=5))
@@ -116,7 +116,7 @@ def test_a_failed_fresh_read_is_reported(capsys):
 
 
 def test_zone_without_a_name_server_falls_back_to_the_given_node(capsys):
-    """D35, S25: `--zone` orders nodes by the name server's SRV records; with none it changes
+    """`--zone` orders nodes by the name server's SRV records; with none it changes
     nothing."""
     with FakeNode(scripted) as node:
         assert cli(node, "--zone", "za", "balance", "bob") == 0

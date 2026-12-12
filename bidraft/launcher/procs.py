@@ -3,7 +3,7 @@
 Role: the process-control layer of the launcher. Processes are found through a pidfile
 `<run_dir>/<node_id>.pid` holding `{"pid", "token"}`, where `token` identifies *that* process
 (its start time on Linux). Never `pkill -f <name>`: on shared machines that kills other people's
-processes and even our own shell (ISSUE-006). Works on Linux (the svm machines) and Windows
+processes and even our own shell. Works on Linux (the svm machines) and Windows
 (the laptop's local multi-process fallback).
 """
 import json
@@ -66,7 +66,7 @@ def spawn(spec: ProcessSpec, run_dir: Path) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     out = open(run_dir / ("%s.out" % spec.node_id), "ab")  # noqa: SIM115 (owned by the child)
     kwargs: dict[str, Any] = {}
-    if sys.platform == "win32":      # literal check: mypy narrows on it (ISSUE-407)
+    if sys.platform == "win32":      # literal check: mypy narrows on it
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True

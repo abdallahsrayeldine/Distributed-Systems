@@ -1,4 +1,4 @@
-"""Anti-sniping (V07, CONTRACTS.md 3.2/3.3): the 60000 ms window, boundaries, repeats, and the
+"""Anti-sniping: the 60000 ms window, boundaries, repeats, and the
 rejection of bids at or after the deadline. Uses only ``entry.ts``."""
 from __future__ import annotations
 

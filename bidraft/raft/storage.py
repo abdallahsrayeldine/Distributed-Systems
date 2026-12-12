@@ -6,7 +6,7 @@ are persistent state; a vote must survive a crash or a node could vote twice in 
 
 * ``MemoryStorage`` survives a *simulated* crash (the simulator keeps the object and builds a new
   ``RaftNode`` on it).
-* ``FileStorage`` is the on-disk format of docs/IMPLEMENTATION_PLAN.md section 3:
+* ``FileStorage`` is the on-disk format:
   ``meta.json`` (temp file + fsync + atomic rename) and ``log.jsonl`` (append + fsync; truncation
   rewrites through a temp file; a torn last line left by a crash is tolerated on load).
 """
@@ -21,7 +21,7 @@ from bidraft.entries import LogEntry
 
 
 class Storage(Protocol):
-    """Persistent state of one Raft node (contract section 4); every call is durable on return."""
+    """Persistent state of one Raft node; every call is durable on return."""
 
     def load(self) -> tuple[int, str | None, list[LogEntry]]:
         """Return ``(term, voted_for, log)``; ``(0, None, [])`` for a fresh node."""

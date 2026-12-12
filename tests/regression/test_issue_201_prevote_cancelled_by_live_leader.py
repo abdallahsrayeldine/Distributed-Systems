@@ -1,6 +1,6 @@
 """Regression for ISSUE-201: an accepted AppendEntries must cancel a pending pre-vote round.
 
-A follower whose election timer fired sent pre-vote probes (D26). If a valid APPEND_ENTRIES of a
+A follower whose election timer fired sent pre-vote probes. If a valid APPEND_ENTRIES of a
 live leader arrived before the grants did, `_prevoting` stayed True, so a late grant from a peer
 that was out of lease still reached a majority and `_start_election` bumped the term. The next
 reply to the live leader then carried the higher term and the leader stepped down: exactly the

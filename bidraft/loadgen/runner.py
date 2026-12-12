@@ -7,7 +7,7 @@ with growing concurrency to show where latency starts to climb.
 
 Each worker owns a user `u<i>` and bids on `auctions[i % len(auctions)]` with amounts that only
 rise, in ranges that do not overlap between workers; with fewer auctions than workers some bids are
-rejected as too low and counted separately. Since S24 (D35) the gateway refuses such a bid before
+rejected as too low and counted separately. The gateway refuses such a bid before
 the log (early reject: no index, no fsync, no consensus round), so those replies are reported as
 `early_rejected` and kept out of `logged_latency_ms`, which covers only replies with a log index;
 `latency_ms` still covers every reply.
@@ -62,13 +62,13 @@ async def run_bids(
 
     `on_sent(auction_id, user, amount, monotonic_time)` is called just before each bid is sent
     (the watcher measurement uses it to match events to bids). `sim_rtt_ms` makes every bidder
-    a simulated distant user (S29, E1); the auctions are still created without it.
+    a simulated distant user (E1); the auctions are still created without it.
     """
     ids = auctions or await create_auctions(cluster, max(1, workers), prefix, entry)
     latencies: list[float] = []
     logged: list[float] = []                    # latencies of replies with a log index
     codes: Counter[str] = Counter()
-    early = 0                                   # refused by the gateway before the log (S24)
+    early = 0                                   # refused by the gateway before the log
     sent_total = 0
     committed = 0                               # replies that carry a log index
     end = time.monotonic() + duration_s

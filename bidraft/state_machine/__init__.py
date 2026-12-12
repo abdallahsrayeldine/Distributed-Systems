@@ -1,4 +1,4 @@
-"""Auction state machine package: deterministic ``apply(entry) -> Result`` (CONTRACTS.md 3).
+"""Auction state machine package: deterministic ``apply(entry) -> Result``.
 
 Re-exports the public API so other components write ``from bidraft.state_machine import
 AuctionState, Result``. Raft and the gateway never import the submodules directly.

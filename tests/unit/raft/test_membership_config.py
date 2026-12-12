@@ -1,4 +1,4 @@
-"""Unit tests of single-server membership changes in the Raft core (D35, S28, thesis 4.1).
+"""Unit tests of single-server membership changes in the Raft core (thesis 4.1).
 
 A CONFIG entry holds the whole voter set and takes effect when appended (committed or not); a
 truncated CONFIG falls back to the previous set; the leader accepts one change at a time, only
@@ -134,7 +134,7 @@ def test_a_removed_voter_gets_the_change_and_then_stays_a_learner(push: bool) ->
     assert r.node.commit_index == index and "n3" in r.node.learners
     r.take()
     r.node.tick(10 * r.node.config.heartbeat_ms)
-    # afterwards it is an ordinary learner: pushed to, or left to pull (edges, S26)
+    # afterwards it is an ordinary learner: pushed to, or left to pull (edges)
     expected = {"n2", "n3"} if push else {"n2"}
     assert {d for d, _m in r.take(rpc.APPEND_ENTRIES)} == expected
 

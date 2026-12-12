@@ -2,7 +2,7 @@
 
 The first state-machine build listed `value` for every bid in `get_auction` and put it in the BID
 feed event, so a MAX_BID of 40 showed "40" to every watcher and the next bidder could always
-outbid it by one: proxy bidding (plan Section 6) would be pointless. Flow: MAX_BID -> `apply` ->
+outbid it by one: proxy bidding would be pointless. Flow: MAX_BID -> `apply` ->
 public view (QUERY / dashboard) and `Result.events` (feed). The replicated state keeps the real
 maximum (settlement needs it); only what leaves the state machine is masked.
 """

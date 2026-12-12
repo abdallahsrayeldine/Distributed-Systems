@@ -1,6 +1,6 @@
 """Autoscaler: the leader starts edge nodes under sustained load and stops them when it is low.
 
-Role (plan Section 5.5, Table "Edge node"): edge nodes are non-voting replicas that serve reads
+Role: edge nodes are non-voting replicas that serve reads
 and the live feed, so they take watcher load off the voters. Followers and edge nodes report their
 load in every APPEND_REPLY; the leader sees it as `RaftNode.peer_load`. The load figure of a node
 is its number of watchers plus writes in flight (`Node.load`).
@@ -11,7 +11,7 @@ is at or below `low` (and no voter is above `high`) for `sustain_s` seconds, sto
 node. After any action nothing happens for `cooldown_s`. At most `max_edges` edge nodes run. A
 blip shorter than `sustain_s` never triggers anything.
 
-Actions go to the per-machine launchers (messages START_EDGE and STOP_EDGE, docs/PROTOCOL.md).
+Actions go to the per-machine launchers (messages START_EDGE and STOP_EDGE).
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def edge_number(node_id: str) -> int:
 
 def is_edge_id(node_id: str) -> bool:
     """True for an edge id `eN`: the only nodes the autoscaler starts or stops. A voter removed
-    by a membership change (S28) is a learner too, but never an autoscaled edge."""
+    by a membership change is a learner too, but never an autoscaled edge."""
     return re.fullmatch(r"e\d+", node_id) is not None
 
 

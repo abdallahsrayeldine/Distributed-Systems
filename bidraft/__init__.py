@@ -2,7 +2,7 @@
 
 Top-level package. Components live in sub-packages (raft, state_machine, naming, ...);
 each has its own README.md describing its role and messages. Nodes use only the
-Python standard library (docs/SPECS.md).
+Python standard library.
 """
 
 __version__ = "0.0.1"

@@ -1,4 +1,4 @@
-"""ReadIndex support in the Raft core (D35, slice S23).
+"""ReadIndex support in the Raft core.
 
 `heartbeat_now` starts a round and returns its id (the number of its first message);
 `leadership_confirmed(round_id)` must be true only when a majority answered a message of that round

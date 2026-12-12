@@ -54,7 +54,7 @@ async def measure_failover(cluster: Cluster, kill: Callable[[str], Awaitable[Non
         t_kill = time.monotonic()                # the outage is counted from here...
         await kill(leader)
         t_killed = time.monotonic()              # ...but only a probe sent after the kill returned
-        end = t_kill + timeout_s                 # can have been served by a new leader (ISSUE-423)
+        end = t_kill + timeout_s                 # can have been served by a new leader
         recovered: float | None = None
         while time.monotonic() < end and recovered is None:
             await asyncio.sleep(0.05)

@@ -102,9 +102,9 @@ def test_split_vote_resolves_with_randomised_timeouts():
 
 
 def test_leader_time_never_goes_backwards_across_failover():
-    """D25: entries keep a non-decreasing ts even if the new leader's clock is behind.
+    """entries keep a non-decreasing ts even if the new leader's clock is behind.
 
-    The clock bound (S21) is switched off here so the fast leader keeps leading; with the bound
+    The clock bound is switched off here so the fast leader keeps leading; with the bound
     it would step down (tests/scenarios/raft/test_clock_bound.py)."""
     c = SimCluster(3, seed=5, config=RaftConfig(max_clock_skew_ms=0))
     old = c.wait_for_leader()

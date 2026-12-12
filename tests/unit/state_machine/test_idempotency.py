@@ -1,4 +1,4 @@
-"""Replicated idempotency table (CONTRACTS.md 3.1, V09): a resent entry of every type changes
+"""Replicated idempotency table: a resent entry of every type changes
 nothing and returns the stored answer with ``duplicate=True``."""
 from __future__ import annotations
 

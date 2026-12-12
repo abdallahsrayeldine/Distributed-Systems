@@ -3,8 +3,8 @@
 With `concurrent_async=True` the server wraps each handler coroutine in a task. `stop()` cancels
 those tasks; one that had not started yet never awaited its coroutine, and Python warned
 "coroutine 'Node._handle_client' was never awaited" at shutdown (seen in a load-generator
-scenario once S28 changed the timing). The coroutine is now closed when its task is cancelled
-before it ran.
+scenario once membership changes altered the timing). The coroutine is now closed when its task
+is cancelled before it ran.
 """
 from __future__ import annotations
 

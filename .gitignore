@@ -26,3 +26,10 @@ deploy/generated/
 
 # browser test screenshots (tests/ui)
 tests/ui/screenshots/
+
+# project records and measurements are kept locally, not in the repository
+docs/
+results/
+CLAUDE.md
+.claude/
+dist/

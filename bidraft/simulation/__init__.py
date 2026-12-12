@@ -1,4 +1,4 @@
-"""Deterministic simulation of Raft clusters for tests (docs/CONTRACTS.md section 4.1).
+"""Deterministic simulation of Raft clusters for tests.
 
 Flow: tests (and later the gateway/feed/checker tests) build a ``SimCluster``, inject faults and
 drive virtual time with ``run_for`` / ``run_until``; invariant checkers run continuously.

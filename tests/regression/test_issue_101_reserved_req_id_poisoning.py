@@ -1,6 +1,6 @@
 """Regression for ISSUE-101: a client req_id must not poison the leader's internal ids.
 
-The idempotency table is keyed by req_id (CONTRACTS.md 3.1) and the leader's own entries use
+The idempotency table is keyed by req_id and the leader's own entries use
 `close:<aid>` and `settle:<aid>:<attempt>`. A client request that reused such an id (any type,
 accepted or rejected) was stored first, so the leader's real CLOSE/SETTLE came back as a stored
 duplicate, changed nothing, and `auctions_due()` listed the auction forever. Flow: gateway ->

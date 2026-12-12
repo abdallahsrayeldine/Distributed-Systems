@@ -1,4 +1,4 @@
-"""Bid acceptance and proxy pricing (CONTRACTS.md 3.2): first bid, proxy outbid, ties, leader
+"""Bid acceptance and proxy pricing: first bid, proxy outbid, ties, leader
 raising their maximum, manual vs proxy pricing, price caps and the pure ``evaluate_bid``."""
 from __future__ import annotations
 
@@ -164,7 +164,7 @@ def test_bid_history_records_kind_value_ts_and_price_after():
     h.bid("bob", 12, ts=h.ts + 5)
     bids = h.auction()["bids"]
     assert [(b["user"], b["kind"], b["value"], b["price_after"]) for b in bids] == [
-        ("alice", "MAX_BID", None, 10),   # the maximum is secret (ISSUE-103)
+        ("alice", "MAX_BID", None, 10),   # the maximum is secret
         ("bob", "BID", 12, 13)]
     assert all(set(b) == {"index", "user", "kind", "value", "ts", "price_after"} for b in bids)
 

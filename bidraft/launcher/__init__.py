@@ -1,4 +1,4 @@
-"""Per-machine launcher (decision D06): spawn, kill and restart node processes on request.
+"""Per-machine launcher: spawn, kill and restart node processes on request.
 
 Public names: `Launcher`, `LauncherServer`, `ProcessSpec`.
 """

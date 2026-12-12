@@ -1,11 +1,11 @@
-"""The replicated auction state and its deterministic ``apply`` (docs/CONTRACTS.md section 3).
+"""The replicated auction state and its deterministic ``apply``.
 
 Flow: Raft commits an entry and calls ``AuctionState.apply(entry)`` once per entry, in log order,
 on every node. The only inputs are the state and the entry (time arrives solely as ``entry.ts``),
 so every node ends in the same state; the checker compares ``digest()`` across nodes. The result
 goes back to the gateway (reply to the client) and to the feed (``Result.events``).
 
-Rules that keep this deterministic and safe (decisions D25, D15, D09, deviations V07/V09):
+Rules that keep this deterministic and safe:
 
 * Every handler validates completely before it mutates, so a rejection changes nothing.
 * The idempotency table ``requests`` is part of the state: a resent or duplicated entry (same
@@ -60,9 +60,9 @@ class AuctionState:
         self.balances: dict[str, int] = {}
         self.auctions: dict[str, Auction] = {}  # creation order == apply order
         self.next_auction: int = 1  # running counter for ids a1, a2, ...
-        self.requests: dict[str, Result] = {}  # req_id -> stored result (V09), ids without '#'
+        self.requests: dict[str, Result] = {}  # req_id -> stored result, ids without '#'
         self.sessions: dict[str, sessions.Session] = {}  # client -> session, least recent first
-        self.payments: dict[str, Result] = {}  # payment_id -> stored SETTLE result (D15)
+        self.payments: dict[str, Result] = {}  # payment_id -> stored SETTLE result
         self._handlers: dict[str, Callable[[LogEntry], Result]] = {
             "DEPOSIT": self._apply_deposit,
             "CREATE_AUCTION": self._apply_create,
@@ -77,7 +77,7 @@ class AuctionState:
     def apply(self, entry: LogEntry) -> Result:
         """Apply one committed entry in place and return its result.
 
-        ``NOOP`` and ``CONFIG`` (membership, S28) are exempt from idempotency (3.1). Any other
+        ``NOOP`` and ``CONFIG`` (membership) are exempt from idempotency (3.1). Any other
         entry whose ``req_id`` was already applied returns the stored result with
         ``duplicate=True`` and no events. Unknown types (including the reserved ``EXTEND``) are
         rejected ``INVALID``.
@@ -86,11 +86,11 @@ class AuctionState:
         if entry.type == "NOOP":
             return self._apply_noop(entry)
         if entry.type == "CONFIG":
-            # Membership change (D35, S28): Raft acts on it; the auction state does not change.
+            # Membership change: Raft acts on it; the auction state does not change.
             return Result(ok=True, code=results.OK, data={"voters": list(entry.data["voters"])})
         if self._is_foreign_reserved_id(entry):
             # Not stored: a stored answer under ``close:<aid>`` / ``settle:<aid>:<n>`` would be
-            # returned to the leader's real CLOSE/SETTLE, which would then never run (ISSUE-101).
+            # returned to the leader's real CLOSE/SETTLE, which would then never run.
             return reject(results.INVALID, reason="req_id is reserved for leader entries")
         session_id = sessions.parse(entry.req_id)
         if session_id is not None:
@@ -138,7 +138,7 @@ class AuctionState:
 
     def _expire_sessions(self, now_ts: int) -> None:
         """Forget sessions idle for ``SESSION_TTL_MS`` of log time. The dict is ordered by last
-        use and ``ts`` never decreases (D25), so the expired ones are at the front."""
+        use and ``ts`` never decreases, so the expired ones are at the front."""
         limit = now_ts - sessions.SESSION_TTL_MS
         while self.sessions:
             oldest = next(iter(self.sessions))
@@ -150,7 +150,7 @@ class AuctionState:
     def _is_foreign_reserved_id(entry: LogEntry) -> bool:
         """True if ``req_id`` uses a leader-internal prefix on an entry of another type.
 
-        ``close:`` belongs to CLOSE and ``settle:`` to SETTLE (CONTRACTS.md 3.1). Clients choose
+        ``close:`` belongs to CLOSE and ``settle:`` to SETTLE. Clients choose
         their own req_ids, and the idempotency table is keyed by req_id alone, so without this
         check any client request could occupy the key and block the leader's entry forever.
         """
@@ -190,7 +190,7 @@ class AuctionState:
         d = entry.data
         seller, item = get_name(d, "seller"), get_name(d, "item")
         start_price, duration = get_pos_int(d, "start_price"), get_pos_int(d, "duration_ms")
-        # "increment" is optional: absent or null means the default of 1 credit (D11).
+        # "increment" is optional: absent or null means the default of 1 credit.
         increment = DEFAULT_INCREMENT if d.get("increment") is None else get_pos_int(d, "increment")
         if (
             seller is None
@@ -269,7 +269,7 @@ class AuctionState:
                 leader=auction.leader,
             )
         ]
-        # Anti-sniping (V07): inside the last window the remaining time is reset to the window.
+        # Anti-sniping: inside the last window the remaining time is reset to the window.
         # entry.ts < deadline here, so the new deadline can never move backwards.
         extended = entry.ts >= auction.deadline - ANTI_SNIPE_WINDOW_MS
         if extended:
@@ -292,7 +292,7 @@ class AuctionState:
         )
 
     def _apply_noop(self, entry: LogEntry) -> Result:
-        """NOOP, the first entry of every new leader (Raft 5.4.2): failover extension (D35, S22).
+        """NOOP, the first entry of every new leader (Raft 5.4.2): failover extension.
 
         Between the old leader's last entry and this one nobody could bid, so every open auction
         that ends less than the anti-sniping window after this entry (or that is already past its
@@ -368,7 +368,7 @@ class AuctionState:
         auction = self.auctions.get(auction_id)
         if auction is None:
             return reject(results.AUCTION_NOT_FOUND, auction_id=auction_id)
-        # A payment id is applied at most once, whatever req_id carried it (D15). Checked before
+        # A payment id is applied at most once, whatever req_id carried it. Checked before
         # the status test: after success the auction is no longer "closed", yet a repeated
         # payment must still get its original answer.
         payment_id = settle.expected_payment_id(auction_id, attempt)
@@ -423,7 +423,7 @@ class AuctionState:
     # ---------------------------------------------------------------- queries
 
     def early_reject(self, kind: str, data: dict[str, Any]) -> Result | None:
-        """Gateway pre-check for a PLACE_BID (D35, S24), read-only: a rejection, or None.
+        """Gateway pre-check for a PLACE_BID, read-only: a rejection, or None.
 
         Only bids that applying later would certainly reject, judged on any replica's applied
         state (which may lag): the auction is no longer open (a closed auction never reopens),

@@ -1,4 +1,4 @@
-"""Watcher placement (D35, S25): round robin, or the client-side SRV load balancer, where the
+"""Watcher placement: round robin, or the client-side SRV load balancer, where the
 client's zone comes first and a busier node (higher reported load) gets fewer watchers."""
 from __future__ import annotations
 

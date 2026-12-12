@@ -58,7 +58,7 @@ class Backend:
                  clock: Callable[[], float] = time.time, show_secrets: bool = False) -> None:
         """Nothing is opened until `start()`. `show_secrets` asks nodes for the log tail with
         proxy maxima (they are hidden otherwise; on a cluster with a key the node also needs a
-        signed request, so cluster.json must name the key file; D35, S27)."""
+        signed request, so cluster.json must name the key file)."""
         self.cluster = cluster
         self.show_secrets = show_secrets
         self.data_dir = data_dir
@@ -210,8 +210,8 @@ class Backend:
                          if c["up"] and c["status"].get("role") == "LEADER"
                          and c["status"].get("ready")]
         leader = max(ready_leaders)[1] if ready_leaders else None
-        # the leader's voter set, else the newest membership change any node knows (S28): a
-        # node that missed a removal still lists the old, longer set (ISSUE-433)
+        # the leader's voter set, else the newest membership change any node knows: a
+        # node that missed a removal still lists the old, longer set
         voters: list[str] = []
         if leader is not None:
             voters = list(nodes[leader]["status"].get("voters", []))
@@ -405,7 +405,7 @@ class Backend:
 
     def launcher_for(self, node: str) -> str | None:
         """Name of the launcher that manages `node`: its `launcher` field, else the launcher
-        named after its `machine` (the `cluster.json` deploy.py wrote before ISSUE-432), else
+        named after its `machine` (older `cluster.json` files), else
         the only one."""
         entry = self.cluster.nodes.get(node, {})
         for named in (entry.get("launcher"), entry.get("machine")):

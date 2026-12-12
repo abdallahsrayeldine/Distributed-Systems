@@ -1,7 +1,7 @@
 """ISSUE-425: `measure.py failover` printed the upper middle value as the median of an even count.
 
 Found by the independent review: for the 5-voter runs (1120, 1129, 1153, 1711 ms) the tool and
-RESULTS.md said 1153 ms; the median is 1141 ms.
+The results said 1153 ms; the median is 1141 ms.
 """
 from __future__ import annotations
 

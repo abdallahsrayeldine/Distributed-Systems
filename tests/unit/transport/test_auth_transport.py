@@ -1,4 +1,4 @@
-"""MessageServer and PeerClient with a cluster key (D35, S27), over real localhost sockets."""
+"""MessageServer and PeerClient with a cluster key, over real localhost sockets."""
 from __future__ import annotations
 
 import asyncio

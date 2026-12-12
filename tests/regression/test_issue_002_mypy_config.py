@@ -2,7 +2,7 @@
 
 Compatibility with our Python floor (`requires-python`) is enforced elsewhere: ruff's
 `target-version` must match the floor, and the CI matrix must include the floor version.
-Updated when the floor moved from 3.8 to 3.10 (D20): the test now follows the declared floor
+Updated when the floor moved from 3.8 to 3.10: the test now follows the declared floor
 instead of hard-coding it.
 """
 import re

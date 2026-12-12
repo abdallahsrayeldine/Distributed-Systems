@@ -37,7 +37,7 @@ from bidraft.transport.auth import write_key  # noqa: E402
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 DEMO_AUTOSCALE = {"high": 6, "low": 1, "sustain_s": 4, "cooldown_s": 6}
 GENERATED = ROOT / "deploy" / "generated"
-KEY = GENERATED / "cluster.key"     # git-ignored; created once, never overwritten (D35, S27)
+KEY = GENERATED / "cluster.key"     # git-ignored; created once, never overwritten
 
 
 class Runner:
@@ -69,7 +69,7 @@ class Runner:
 
 def ctl(plan: DeployPlan, *args: str, signed: bool | None = None) -> str:
     """The remote command line of the launcher control CLI: signed with the cluster key on a keyed
-    plan, unless `signed=False` (used by `down` for a launcher started before S27)."""
+    plan, unless `signed=False` (used by `down` for a launcher started without a key)."""
     key = "--key-file %s " % KEY_FILE if (plan.keyed if signed is None else signed) else ""
     return "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s%s" % (
         plan.python, LAUNCHER_PORT, key, " ".join(shlex.quote(a) for a in args))
@@ -90,7 +90,7 @@ def safe_names(names: list[str]) -> list[str]:
 
 def check_zones(plan: DeployPlan) -> None:
     """Refuse a layout where one zone holds a majority of voters; warn when losing one zone can
-    still stop the cluster (D35, S25)."""
+    still stop the cluster."""
     errors, warnings = zone_problems(plan.voter_zones())
     for w in warnings:
         print("warning:", w, file=sys.stderr)
@@ -187,8 +187,8 @@ def cmd_down(plan: DeployPlan, r: Runner) -> None:
         # deployment even when this one is --no-key
         names = listed_names(r.remote(m, ctl(plan, "list", signed=True), check=False))
         if names is None:
-            # a launcher (or ctl) from before S27 has no key: its replies are unsigned, so the
-            # signed call fails; stop it once without the key (D35)
+            # a launcher (or ctl) started without a key: its replies are unsigned, so the
+            # signed call fails; stop it once without the key
             signed = False
             names = listed_names(r.remote(m, ctl(plan, "list", signed=False), check=False))
         for name in safe_names(names or []):
@@ -255,7 +255,8 @@ def main() -> None:
     p.add_argument("--no-autoscale", action="store_true",
                    help="disable the autoscaler (clean measurements)")
     p.add_argument("--no-key", action="store_true",
-                   help="deploy without the cluster key (S29 baseline only: nothing is signed)")
+                   help="deploy without the cluster key (baseline measurement only: "
+                        "nothing is signed)")
     args = p.parse_args()
     autoscale = DEMO_AUTOSCALE if args.demo else None
     if args.no_autoscale:

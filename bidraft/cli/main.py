@@ -1,6 +1,6 @@
 """The `bidraft` command line: create, deposit, bid, auctions, watch, status, fault.
 
-Role: the demo's command-line entry point (brief: "CLI as in the plan"). It is a user program, not
+Role: the command-line entry point. It is a user program, not
 a node: it talks to nodes over the JSON/TCP protocol through `UserClient` and, from the laptop,
 usually through SSH tunnels described in `cluster.json` (see `cluster.py`).
 
@@ -38,10 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bidraft", description="BidRaft command line")
     p.add_argument("--cluster", type=Path, help="cluster.json (nodes, tunnels, name server)")
     p.add_argument("--node", help="host:port of one node (alternative to --cluster)")
-    p.add_argument("--user", default="user", help="your user name (no password: plan scope)")
+    p.add_argument("--user", default="user", help="your user name (no password)")
     p.add_argument("--entry", help="node id to talk to first (default: all in file order)")
     p.add_argument("--zone", help="your zone: nodes are ordered by the name server's SRV records "
-                                  "(your zone first, less loaded nodes more often; D35); falls "
+                                  "(your zone first, less loaded nodes more often); falls "
                                   "back to file order if the name server does not answer")
     p.add_argument("--confirmed-file", type=Path,
                    help="append {req_id,index} of every confirmed write (input for the checker)")
@@ -53,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
                                     "write ended UNKNOWN); applied at most once")
     p.add_argument("--sim-rtt-ms", type=float, default=0.0,
                    help="simulate a distant user: add this round trip to every request "
-                        "(S29, regions simulated)")
+                        "(regions simulated)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("create", help="create an auction")
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, what in (("add-voter", "make a caught-up edge node a voter"),
                        ("remove-voter", "make a voter a learner (never the leader)")):
-        sub.add_parser(name, help=what + " (D35; one change at a time)").add_argument("node_id")
+        sub.add_parser(name, help=what + " (one change at a time)").add_argument("node_id")
     f = sub.add_parser("fault", help="inject a fault into one node (testing only)")
     f.add_argument("target_node")
     f.add_argument("action", choices=["partition", "heal", "drop_to", "drop_from", "delay_to",

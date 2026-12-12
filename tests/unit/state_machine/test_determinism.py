@@ -1,4 +1,4 @@
-"""Determinism and canonical form (CONTRACTS.md section 3): identical histories give identical
+"""Determinism and canonical form: identical histories give identical
 ``to_dict()``/``digest()`` regardless of dict insertion order; different histories differ."""
 from __future__ import annotations
 

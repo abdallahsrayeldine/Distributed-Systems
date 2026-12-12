@@ -1,9 +1,9 @@
-"""The demo steps (plan Section 8) as assertions against a running cluster.
+"""The demo steps as assertions against a running cluster.
 
 Flow: `run_steps(env)` runs each step in order, prints what it does, records pass/fail and the
 time, and runs the invariant checker after every step that injects a failure. A step raises
 `AssertionError` with a plain message when what the audience should see did not happen. The
-presenter's script (docs/DEMO_SCRIPT.md) follows the same order and says what to show and what to
+presenter's script follows the same order and says what to show and what to
 do if a step fails.
 """
 from __future__ import annotations
@@ -126,7 +126,7 @@ async def spawn_node(env: DemoEnv, node: str) -> None:
 
 
 def fresh_user(env: DemoEnv, base: str) -> str:
-    """`base` plus a tag that is the same within one run and different between runs (ISSUE-411)."""
+    """`base` plus a tag that is the same within one run and different between runs."""
     if "tag" not in env.ctx:
         env.ctx["tag"] = int(time.time() * 1000) % 1_000_000_000
     return "%s%d" % (base, env.ctx["tag"])

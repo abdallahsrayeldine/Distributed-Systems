@@ -1,4 +1,4 @@
-"""Metrics package: pure latency, rate and stopwatch helpers (plan Section 5.5, STATUS/METRICS).
+"""Metrics package: pure latency, rate and stopwatch helpers.
 
 Role: small recorders that the node and the load generator feed and that STATUS/METRICS
 snapshot. No I/O and no hidden clock: time is passed in, so tests are deterministic.

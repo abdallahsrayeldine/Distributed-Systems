@@ -492,7 +492,7 @@ def test_two_clients_two_servers_exchange_in_both_directions():
 
 
 def test_timeout_without_a_connection_says_the_request_was_never_sent():
-    """D35: a client must tell "never sent" (safe to call UNAVAILABLE) from "sent, no answer"."""
+    """a client must tell "never sent" (safe to call UNAVAILABLE) from "sent, no answer"."""
     from bidraft.transport import RequestNotSent
 
     async def go() -> None:
