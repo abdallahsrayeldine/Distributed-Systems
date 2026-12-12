@@ -2,8 +2,9 @@
 
 Log time is `max(now, last ts)` of the leader (D25), so one leader with a fast clock would push
 every deadline forward for good. With the bound, voters refuse a candidate whose clock is more than
-`max_clock_skew_ms` from their own, and a leader steps down once it cannot count a majority of
-voters within the bound (offsets estimated from APPEND_REPLY, Cristian's method). Runs on the
+`max_clock_skew_ms` ahead of their own (only ahead: delay makes a reading look behind, ISSUE-435),
+and a leader steps down once it cannot count a majority of voters within the bound in either
+direction (offsets from APPEND_REPLY, Cristian's method, allowing for its error). Runs on the
 deterministic simulator; its safety checkers run all the time.
 """
 import pytest
@@ -41,10 +42,13 @@ def test_a_node_with_a_fast_clock_is_never_elected_again(seed: int):
     old = c.wait_for_leader()
     c.set_clock_offset(old, 5_000)
     assert c.run_until(lambda: c.leader() not in (None, old), 5_000)
+    asked = c.node(old).stats["prevotes_started"]
     for _ in range(20):
         c.run_for(500)
         assert c.leader() != old
-    assert sum(c.node(n).stats["clock_denials"] for n in c.voter_ids if n != old) >= 1
+    asked = c.node(old).stats["prevotes_started"] - asked
+    denials = sum(c.node(n).stats["clock_denials"] for n in c.voter_ids if n != old)
+    assert denials >= asked          # every probe the fast node sent was refused for its clock
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -71,7 +75,10 @@ def test_skew_inside_the_bound_changes_nothing():
     assert c.leader() == leader and c.node(leader).term == term
 
 
-def test_one_follower_with_a_bad_clock_does_not_disturb_the_leader_and_cannot_lead():
+def test_a_slow_follower_does_not_disturb_the_leader_and_cannot_keep_leading():
+    """A slow clock may win a vote (votes refuse only fast clocks, ISSUE-435), but its own
+    check-quorum sees the majority 5 s ahead, so it steps down within one timeout; log time
+    never goes backwards meanwhile (D25)."""
     c = SimCluster(3, seed=2)
     leader = c.wait_for_leader()
     bad = next(n for n in c.voter_ids if n != leader)
@@ -79,10 +86,19 @@ def test_one_follower_with_a_bad_clock_does_not_disturb_the_leader_and_cannot_le
     c.run_for(5_000)
     assert c.leader() == leader
     c.crash(leader)
-    assert c.run_until(lambda: c.leader() is not None, 10_000) is False   # 1 good of 2 left
+    longest = run = 0                 # longest time (ms) the slow node led without a break
+    for _ in range(200):              # 10 s with 1 good and 1 slow voter
+        c.run_for(50)
+        run = run + 50 if c.leader() == bad else 0
+        longest = max(longest, run)
+    assert longest <= 1_500           # election timeout max (1000) plus one heartbeat round
     c.restart(leader)
-    new = c.wait_for_leader()
-    assert new != bad
+    c.run_for(10_000)
+    now_leader = c.leader()
+    assert now_leader not in (None, bad)
+    node = c.node(now_leader)         # type: ignore[arg-type]
+    stamps = [e.ts for e in node.entries_from(1, node.last_index)]
+    assert stamps == sorted(stamps)
 
 
 def test_without_a_majority_of_agreeing_clocks_nobody_leads():

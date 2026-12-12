@@ -523,3 +523,12 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Status: fixed
 - Lesson: when a cross-cutting rule (sign every control message) is added, grep for every place that builds the message by hand, including operator scripts that only run on the real machines.
 
+## ISSUE-435: a vote request delayed in a queue was refused as clock skew
+- Date found / by: 2026-12-12, the S29 write sweep on svm (64 closed-loop workers)
+- Symptom: every one of the 64 workers got one `UNAVAILABLE` (10 s); the logs show 7 s without a leader and five failed election rounds (terms 2-7). STATUS counters: `clock_denials` 7 + 5 + 6 = 18 on the three voters, `clock_step_downs` 0. All three machines report NTP-synchronised clocks.
+- Root cause: the first leader loss was an overload check-quorum step-down (the leader, n2, could not process heartbeat replies in time: `check_quorum_step_downs` 1). That part is the saturation limit of one leader. The gap was then made longer by the S21 clock bound: a voter refused a candidate when `|candidate clock_ms - own clock| > 1000`, and a vote request that waited over a second in an overloaded event loop carried an old reading, so a synchronised candidate looked more than a second slow. (Lease and log up-to-date refusals also occurred, as Raft intends.)
+- Fix (commit): votes refuse only a candidate whose reading is ahead by more than the bound (delay never makes a reading look ahead, and a fast clock is the danger: it closes auctions early). The leader-side check stays two-sided but allows for Cristian's error, half the round trip, so a slow leader still steps down within one timeout (D37). Two clock scenarios were rewritten: a slow node may now win a vote but cannot keep leading.
+- Regression test: tests/regression/test_issue_435_a_delayed_vote_request_looked_like_a_slow_clock.py
+- Status: fixed
+- Lesson: a timestamp carried in a one-way message measures clock offset plus delay; only the direction delay cannot produce is evidence of skew. Measuring under real overload found what the simulator, with its bounded delays, did not.
+

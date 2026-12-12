@@ -3,7 +3,7 @@
 All numbers come from `tools/measure.py` against the real cluster: three voters on svm-11,
 svm-11-2 and svm-11-3, one Raft log per node on local disk (fsync before every acknowledgement),
 Python 3.10.12, autoscaler off (`--no-autoscale`). The load generator runs on svm-11 itself, so
-client and node share that machine's CPU. Raw rows: `results/raw/{sweep,fanout,failover}.jsonl`.
+client and node share that machine's CPU. Raw rows: `results/raw/v1/{sweep,fanout,failover}.jsonl`.
 Numbers are single runs on shared university VMs, so read them as orders of magnitude, not as
 benchmarks.
 These runs had no message authentication. Since S27 (D35) every message on a deployed cluster is

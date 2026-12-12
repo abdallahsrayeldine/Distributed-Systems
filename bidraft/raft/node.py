@@ -165,7 +165,8 @@ class RaftNode:
         self._last_heard: dict[str, int] = {}
         self.peer_load: dict[str, float] = {}   # load each peer reported in its last reply
         self._last_sent: dict[str, int] = {}
-        self._clock_offset: dict[str, int] = {}  # peer clock minus ours, from APPEND_REPLY
+        # peer clock minus ours and the estimate's error (half the round trip), from APPEND_REPLY
+        self._clock_offset: dict[str, tuple[int, int]] = {}
         self._acked_seq: dict[str, int] = {}     # newest seq of our messages a peer answered
 
         self._listeners: list[Callable[[LogEntry, Any], None]] = []
@@ -220,7 +221,8 @@ class RaftNode:
                     "heard_ago_ms": None if heard is None else self._now - heard,
                     "learner": p in self._learners,
                     "load": self.peer_load.get(p),
-                    "clock_offset_ms": self._clock_offset.get(p),
+                    "clock_offset_ms": (self._clock_offset[p][0]
+                                        if p in self._clock_offset else None),
                 }
         return {
             "id": self.node_id, "role": self.role.value, "term": self.term,
@@ -620,12 +622,15 @@ class RaftNode:
             self._fire_role_change()
 
     def _clock_within_bound(self, clock_ms: Any, now_ms: int) -> bool:
-        """True if a peer clock reading is within the bound of ours (or the check is off, or the
-        peer sent no reading)."""
+        """True unless a candidate's clock reading is ahead of ours by more than the bound (or the
+        check is off, or no reading was sent). Only "ahead" counts: a message that waited in a
+        queue carries an old reading, so delay makes a clock look behind, never ahead (ISSUE-435).
+        A fast clock is the danger (it drags log time ahead); a slow leader is caught by the
+        leader-side check (`_peer_clock_ok`)."""
         bound = self.config.max_clock_skew_ms
         if bound == 0 or isinstance(clock_ms, bool) or not isinstance(clock_ms, int):
             return True
-        return abs(clock_ms - now_ms) <= bound
+        return clock_ms - now_ms <= bound
 
     def _record_clock_offset(self, src: str, msg: dict[str, Any], now_ms: int) -> None:
         """Estimate ``src``'s clock offset from an APPEND_REPLY (Cristian): the follower read its
@@ -634,13 +639,15 @@ class RaftNode:
         if src not in self.voters or not isinstance(clock, int) or not isinstance(echo, int) \
                 or isinstance(clock, bool) or not 0 < echo <= now_ms:
             return
-        self._clock_offset[src] = clock - (echo + now_ms) // 2
+        # (offset, error): Cristian's estimate is off by at most half the round trip
+        self._clock_offset[src] = (clock - (echo + now_ms) // 2, (now_ms - echo) // 2)
 
     def _peer_clock_ok(self, peer: str) -> bool:
-        """True unless ``peer``'s last estimated offset exceeds the bound."""
+        """True unless ``peer``'s last estimated offset exceeds the bound by more than the
+        estimate's error (half its round trip, ISSUE-435); both directions count here."""
         bound = self.config.max_clock_skew_ms
-        offset = self._clock_offset.get(peer)
-        return bound == 0 or offset is None or abs(offset) <= bound
+        est = self._clock_offset.get(peer)
+        return bound == 0 or est is None or abs(est[0]) - est[1] <= bound
 
     def _clear_leader_state(self) -> None:
         """Forget per-peer replication state (only meaningful while leading)."""
