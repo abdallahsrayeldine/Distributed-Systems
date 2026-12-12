@@ -31,12 +31,21 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bidraft.deploy import DeployPlan  # noqa: E402
-from bidraft.deploy.plan import LAUNCHER_PORT  # noqa: E402
+from bidraft.deploy.plan import KEY_FILE, LAUNCHER_PORT  # noqa: E402
 
 RAW = ROOT / "results" / "raw"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 CLUSTER = "conf/cluster-remote.json"
 VOTERS = [3]            # voter count of the deployed cluster; stored in every saved row
+GENERATED_CLUSTER = ROOT / "deploy" / "generated" / "cluster.json"   # what deploy.py wrote last
+
+
+def deployed_keyed() -> bool:
+    """True if the last `deploy.py files/sync` deployed with the cluster key (no `--no-key`)."""
+    try:
+        return "key_file" in json.loads(GENERATED_CLUSTER.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
 
 
 def remote(alias: str, script: str, timeout: float = 900) -> str:
@@ -62,13 +71,15 @@ def save(name: str, result: Any) -> None:
     with open(RAW / ("%s.jsonl" % name), "a", encoding="utf-8") as fh:
         for row in rows:
             stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
-            fh.write(json.dumps({"measured_at": stamp, "voters": VOTERS[0], **row}) + "\n")
+            fh.write(json.dumps({"measured_at": stamp, "voters": VOTERS[0],
+                                 "keyed": deployed_keyed(), **row}) + "\n")
 
 
 def ctl(plan: DeployPlan, machine_alias: str, *args: str) -> str:
-    """Launcher control on one machine."""
-    return remote(machine_alias, "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s"
-                  % (plan.python, LAUNCHER_PORT, " ".join(args)))
+    """Launcher control on one machine, signed when the cluster has a key (ISSUE-434)."""
+    key = "--key-file %s " % KEY_FILE if plan.keyed else ""
+    return remote(machine_alias, "PYTHONPATH=code %s -m bidraft.launcher.ctl --port %d %s%s"
+                  % (plan.python, LAUNCHER_PORT, key, " ".join(args)))
 
 
 def cmd_sweep(plan: DeployPlan, args: argparse.Namespace) -> None:
@@ -280,7 +291,7 @@ def main() -> None:
     sub.add_parser("report")
     args = p.parse_args()
     VOTERS[0] = args.voters
-    plan = DeployPlan(voters=args.voters)
+    plan = DeployPlan(voters=args.voters, keyed=deployed_keyed())
     {"sweep": cmd_sweep, "fanout": cmd_fanout, "failover": cmd_failover, "e1": cmd_e1,
      "e2": cmd_e2, "e3": cmd_e3, "e5": cmd_e5, "report": cmd_report}[args.cmd](plan, args)
 

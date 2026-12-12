@@ -513,3 +513,13 @@ Status values are parsed by the guard test, so keep the `- Status:` line exactly
 - Regression test: tests/regression/test_issue_433_dashboard_quorum_used_the_longest_voter_list.py
 - Status: fixed
 - Lesson: when a value becomes changeable, revisit every place that guessed it from "the biggest one seen".
+
+## ISSUE-434: tools/measure.py sent launcher commands without the cluster key
+- Date found / by: 2026-12-12, reading `tools/measure.py` while adding `deploy.py --no-key` for S29
+- Symptom (would have been): on the keyed svm cluster, the first `spawn` after a failover run (and `start-edge` for the fan-out) is refused with `UNAUTHENTICATED`, so `measure.py failover` stops after its first kill and the fan-out runs without edges.
+- Root cause: S27 signed launcher commands in `tools/deploy.py`, the dashboard, `demo/ops.py` and the load generator, but `measure.ctl` builds its own `bidraft.launcher.ctl` command line and was missed; no test covered it because measure.py was only run by hand on svm.
+- Fix (commit): `measure.ctl` adds `--key-file conf/cluster.key` when the deployed cluster has a key; `measure.py` reads that from `deploy/generated/cluster.json` (what the last `deploy.py files/sync` wrote), so a `--no-key` deployment is called unsigned. Every saved row records `keyed`.
+- Regression test: tests/regression/test_issue_434_measure_ctl_unsigned_on_a_keyed_cluster.py
+- Status: fixed
+- Lesson: when a cross-cutting rule (sign every control message) is added, grep for every place that builds the message by hand, including operator scripts that only run on the real machines.
+

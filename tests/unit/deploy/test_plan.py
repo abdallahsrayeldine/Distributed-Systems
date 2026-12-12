@@ -188,10 +188,11 @@ def test_every_process_gets_the_cluster_key_path_but_never_the_key() -> None:
 def test_deploy_signs_launcher_commands_and_starts_launchers_with_the_key() -> None:
     import shlex
 
-    from tools.deploy import START_LAUNCHER, ctl
+    from tools.deploy import START_LAUNCHER, ctl, launcher_key
     words = shlex.split(ctl(DeployPlan(), "spawn", "n1"))
     assert words[words.index("--key-file") + 1] == "conf/cluster.key"
-    assert "--key-file conf/cluster.key" in START_LAUNCHER
+    start = START_LAUNCHER.format(py="python3", port=1, key=launcher_key(DeployPlan()))
+    assert "--key-file conf/cluster.key" in start
 
 
 def test_cluster_file_key_paths_are_relative_to_the_file(tmp_path: Path) -> None:
@@ -230,3 +231,49 @@ def test_down_stops_a_launcher_from_before_s27_without_the_key() -> None:
     kills = [s for s in r.scripts if "launcher.ctl" in s and " kill " in s]
     assert len(kills) == len(plan.machines)
     assert all("--key-file" not in s and s.endswith("kill n1") for s in kills)
+
+
+class RecordingRunner:
+    """Records every command; answers nothing."""
+
+    dry_run = True
+
+    def __init__(self) -> None:
+        self.scripts: list[str] = []
+
+    def remote(self, m: Any, script: str, check: bool = True) -> str:
+        self.scripts.append(script)
+        return ""
+
+    def run(self, cmd: list[str], check: bool = True, quiet: bool = False) -> str:
+        self.scripts.append(" ".join(cmd))
+        return ""
+
+
+def test_a_no_key_plan_has_no_key_anywhere() -> None:
+    plan = DeployPlan(keyed=False)
+    for m in plan.machines:
+        for name, content in plan.files_for(m).items():
+            assert "key" not in json.dumps(content), name
+    assert "key_file" not in plan.cluster_json()
+
+
+def test_no_key_deploy_neither_copies_a_key_nor_signs(monkeypatch: pytest.MonkeyPatch,
+                                                      tmp_path: Path) -> None:
+    import tools.deploy as deploy
+    monkeypatch.setattr(deploy, "GENERATED", tmp_path)
+    monkeypatch.setattr(deploy, "KEY", tmp_path / "cluster.key")
+    plan = DeployPlan(keyed=False, autoscale={"enabled": False})
+    r = RecordingRunner()
+    deploy.cmd_sync(plan, r)                              # type: ignore[arg-type]
+    deploy.cmd_up(plan, r)                                # type: ignore[arg-type]
+    assert not (tmp_path / "cluster.key").exists()
+    assert r.scripts and not any("cluster.key" in s for s in r.scripts)
+
+
+def test_down_signs_first_even_on_a_no_key_plan() -> None:
+    from tools.deploy import cmd_down
+    r = RecordingRunner()
+    cmd_down(DeployPlan(keyed=False), r)                  # type: ignore[arg-type]
+    lists = [s for s in r.scripts if s.endswith(" list")]
+    assert "--key-file" in lists[0] and "--key-file" not in lists[1]

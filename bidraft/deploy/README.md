@@ -16,7 +16,8 @@ so `down`, `sync`, `up` moves an old deployment over.
 
 `plan.py` is pure data and string building (no I/O), so it is unit tested without any machine. The
 operator tools that use it are `tools/deploy.py` (files, sync, up, status, tunnels, down, check,
-clean; `--demo`, `--no-autoscale`, `--voters 3|4|5`), `tools/measure.py` (load sweep, fan-out,
-failover) and `tools/demo.py` (the demo steps). The values are listed in `docs/SPECS.md`
+clean; `--demo`, `--no-autoscale`, `--voters 3|4|5`, `--no-key` for the S29 baseline without the
+cluster key), `tools/measure.py` (load sweep, fan-out, failover, experiments `e1|e2|e3|e5`; it
+signs launcher commands when `deploy/generated/cluster.json` names a key, ISSUE-434) and `tools/demo.py` (the demo steps). The values are listed in `docs/SPECS.md`
 ("Deployment" and "Demo and voter counts"). Nodes still use the standard library only and
 never read the hostname (all svm VMs report `svm-11`); identity comes from the generated config.

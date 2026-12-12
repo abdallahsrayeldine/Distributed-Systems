@@ -26,7 +26,7 @@ Values marked *tunable* live in config, never in code.
 | Replay window | a MAC is valid for 30 s either side of the receiver's clock; a message captured and resent within 30 s is accepted (Raft and FAULT tolerate duplicates) | D35 |
 | Replies | servers with a key sign every reply and feed event; clients with a key drop replies without a valid MAC | D35 |
 | Not covered | no encryption (bids and maxima travel in plain text inside the cluster); a node that holds the key and lies is not stopped (Byzantine faults out of scope); users are not authenticated (out of plan scope) | D35, report |
-| Without a key | nothing is signed or checked (local tests, the laptop demo) | D35 |
+| Without a key | nothing is signed or checked (local tests, the laptop demo, and `deploy.py --no-key`, used only for the S29 baseline that separates the HMAC cost; measured rows carry `keyed`) | D35; user, 2026-12-12 |
 
 ## Raft
 | Spec | Value | Source |

@@ -114,6 +114,8 @@ Size: S = up to a day, M = a few days, L = a week or more. "Rec." = recommended 
 | Dashboard defect | Resolve it |
 | #6 distant bidders | Design only, kept simple |
 | eBay | Use it for the design where it helps, without being too specific |
+| S29 runs (2026-12-12) | Approved as one sequence: `down`, sync, up; every existing RESULTS table again (sweep, fan-out, failover, 3/4/5 voters); then E4, E2, E3, E1, E5. Stop and ask if anything fails |
+| HMAC vs group commit (2026-12-12) | Also measure a sweep on a cluster deployed with `--no-key`, so the report separates the HMAC cost from the group-commit gain |
 
 ### What we take from eBay (kept general on purpose)
 
